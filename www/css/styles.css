@@ -2010,3 +2010,48 @@ html, body {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* --- GÖSTERİŞLİ ORUÇ TAKVİMİ HÜCRELERİ & TOPLU TİKLEME --- */
+
+.cal-cell.stamped {
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  border-color: transparent;
+}
+
+.cal-cell.stamped.today {
+  box-shadow: 0 0 0 2px var(--gold), 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.cal-cell-sym {
+  font-size: 0.72rem;
+  line-height: 1;
+  margin-top: 2px;
+  font-weight: 900;
+}
+
+.bulk-check-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.bulk-check-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bulk-check-item input {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}

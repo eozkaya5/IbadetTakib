@@ -2,6 +2,7 @@
 
 import {
   FAST_TYPES,
+  FAST_STAMP_ORDER,
   PRAYER_STATUSES,
   PRAYER_STATUS_ORDER,
   MONTHS_TR,
@@ -601,9 +602,12 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
             <h2 class="card-title">Namaz Çizelgesi</h2>
             <p class="card-subtitle">Aşağıdan bir durum seçin ve hücrelere dokunun</p>
           </div>
-          <button class="btn ${activeStamp === 'clear' ? 'btn-primary' : 'btn-subtle'} btn-sm" data-action="set-stamp" data-stamp="clear" type="button">
-            ↺ Silgi
-          </button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-soft btn-sm" data-action="open-bulk-prayer" type="button">☑ Toplu</button>
+            <button class="btn ${activeStamp === 'clear' ? 'btn-primary' : 'btn-subtle'} btn-sm" data-action="set-stamp" data-stamp="clear" type="button">
+              ↺ Silgi
+            </button>
+          </div>
         </div>
 
         <div class="legend-grid">
@@ -700,7 +704,7 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
 }
 
 // 3. ORUÇ EKRANI
-export function renderOruc(state, summary, { calYear, calMonth }) {
+export function renderOruc(state, summary, { calYear, calMonth, activeFastStamp = 'kaza' }) {
   const firstDay = new Date(calYear, calMonth, 1);
   const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
   const startOffset = (firstDay.getDay() + 6) % 7;
@@ -710,11 +714,26 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
   const monthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
   const byDate = {};
   for (const rec of state.fasts.records) {
-    if (rec.date && rec.date.startsWith(monthPrefix)) {
-      if (!byDate[rec.date]) byDate[rec.date] = [];
-      byDate[rec.date].push(rec);
+    if (rec.date && rec.date.startsWith(monthPrefix) && !byDate[rec.date]) {
+      byDate[rec.date] = rec;
     }
   }
+
+  const fastLegend = FAST_STAMP_ORDER.map((typeKey) => {
+    const info = FAST_TYPES[typeKey];
+    const isAct = activeFastStamp === typeKey;
+    const cnt = summary.fastCountsByType[typeKey] || 0;
+    return `
+      <button class="legend-item ${isAct ? 'active' : ''}" data-action="set-fast-stamp" data-stamp="${typeKey}"
+        style="--mode-color:${info.color};--mode-bg:${info.badgeBg};" type="button">
+        <span class="legend-left">
+          <span class="legend-swatch" style="background:${info.cellBg};color:${info.cellText};">${info.symbol}</span>
+          <span class="legend-name">${info.label}</span>
+        </span>
+        <span class="legend-count" style="color:${info.color};">${formatNumber(cnt)}</span>
+      </button>
+    `;
+  }).join('');
 
   let calCells = DAYS_SHORT_TR.map((d) => `<div class="cal-dow">${d}</div>`).join('');
   for (let i = 0; i < startOffset; i++) {
@@ -722,16 +741,14 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
   }
   for (let day = 1; day <= daysInMonth; day++) {
     const iso = formatDateISO(new Date(calYear, calMonth, day));
-    const recs = byDate[iso] || [];
+    const rec = byDate[iso] || null;
     const isToday = iso === todayStr;
-    const dots = recs
-      .slice(0, 3)
-      .map((r) => `<span class="cal-dot" style="background:${FAST_TYPES[r.type]?.color || '#10B981'}"></span>`)
-      .join('');
+    const info = rec ? (FAST_TYPES[rec.type] || FAST_TYPES.kaza) : null;
+    const tileStyle = info ? `background:${info.cellBg};color:${info.cellText};` : '';
     calCells += `
-      <button class="cal-cell ${isToday ? 'today' : ''}" data-action="open-record-fast" data-date="${iso}" type="button" title="${formatDateTR(iso)}">
+      <button class="cal-cell ${isToday ? 'today' : ''} ${info ? 'stamped' : ''}" style="${tileStyle}" data-action="stamp-fast-day" data-date="${iso}" type="button" title="${formatDateTR(iso)}">
         <span>${day}</span>
-        ${dots ? `<span class="cal-dots">${dots}</span>` : ''}
+        ${info ? `<span class="cal-cell-sym">${info.symbol}</span>` : ''}
       </button>
     `;
   }
@@ -819,7 +836,24 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
       </div>
     </div>
 
-    <section class="card">
+    <section class="card" style="padding:14px;">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div>
+          <h2 class="card-title">Oruç Çizelgesi &amp; Takvim</h2>
+          <p class="card-subtitle">Durum seçip günlere dokunarak tek tıkla tikleyin</p>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button class="btn btn-soft btn-sm" data-action="open-bulk-fast" type="button">☑ Toplu</button>
+          <button class="btn ${activeFastStamp === 'clear' ? 'btn-primary' : 'btn-subtle'} btn-sm" data-action="set-fast-stamp" data-stamp="clear" type="button">
+            ↺ Silgi
+          </button>
+        </div>
+      </div>
+
+      <div class="legend-grid">
+        ${fastLegend}
+      </div>
+
       <div class="calendar-header">
         <button class="icon-btn-sm" data-action="cal-prev" aria-label="Önceki Ay" type="button">‹</button>
         <strong style="font-size:0.95rem;">${MONTHS_TR[calMonth]} ${calYear}</strong>
@@ -829,7 +863,7 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
         ${calCells}
       </div>
       <p class="form-hint" style="margin:10px 0 0;text-align:center;">
-        Takvimde bir güne dokunarak o tarih için oruç kaydı ekleyebilirsiniz.
+        İpucu: <strong>Oruç Borcu (✕)</strong> seçip günlere dokunursanız borcunuza otomatik +1 eklenir; <strong>Kaza Orucu (✓)</strong> borçtan düşer.
       </p>
     </section>
 
@@ -1425,6 +1459,94 @@ export function renderCityPickerModal(currentCity) {
       </select>
     </div>
     <button id="btn-save-city" class="btn btn-primary btn-block" type="button">Şehri Kaydet</button>
+  `;
+}
+
+export function renderBulkPrayerModal(activePrayers, defaultStamp = 'done') {
+  const today = getTodayStr();
+  const weekAgo = shiftDateISO(today, -6);
+  const statusOptions = PRAYER_STATUS_ORDER.map((k) => {
+    const st = PRAYER_STATUSES[k];
+    return `<option value="${k}" ${defaultStamp === k ? 'selected' : ''}>${st.symbol} ${st.label}</option>`;
+  }).join('') + `<option value="clear" ${defaultStamp === 'clear' ? 'selected' : ''}>↺ İşaretleri Temizle</option>`;
+
+  const prayerChecks = activePrayers
+    .map(
+      (p) => `
+      <label class="bulk-check-item">
+        <input type="checkbox" class="bulk-prayer-cb" value="${p.key}" checked />
+        <span>${p.label}</span>
+      </label>`
+    )
+    .join('');
+
+  return `
+    <div class="preset-row" style="margin-bottom:8px;">
+      <button class="preset-btn" data-bulk-range="7" type="button">Son 7 Gün</button>
+      <button class="preset-btn" data-bulk-range="14" type="button">Son 14 Gün</button>
+      <button class="preset-btn" data-bulk-range="30" type="button">Son 30 Gün</button>
+      <button class="preset-btn" data-bulk-range="month" type="button">Bu Ay</button>
+    </div>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label class="form-label" for="bulk-p-start">Başlangıç Tarihi</label>
+        <input id="bulk-p-start" class="form-input" type="date" value="${weekAgo}" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="bulk-p-end">Bitiş Tarihi</label>
+        <input id="bulk-p-end" class="form-input" type="date" value="${today}" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="bulk-p-status">Uygulanacak Durum</label>
+      <select id="bulk-p-status" class="form-select">${statusOptions}</select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Vakitler</label>
+      <div class="bulk-check-grid">${prayerChecks}</div>
+    </div>
+    <div class="calc-preview" style="margin-bottom:8px;">
+      <div id="bulk-p-preview" class="calc-preview-big">7 Gün × ${activePrayers.length} Vakit</div>
+      <div class="calc-preview-sub">Kaza borçları otomatik güncellenir</div>
+    </div>
+    <button id="btn-apply-bulk-prayer" class="btn btn-primary btn-block" type="button">Toplu İşaretle</button>
+  `;
+}
+
+export function renderBulkFastModal(defaultStamp = 'kaza') {
+  const today = getTodayStr();
+  const weekAgo = shiftDateISO(today, -6);
+  const statusOptions = FAST_STAMP_ORDER.map((k) => {
+    const info = FAST_TYPES[k];
+    return `<option value="${k}" ${defaultStamp === k ? 'selected' : ''}>${info.symbol} ${info.label}</option>`;
+  }).join('') + `<option value="clear" ${defaultStamp === 'clear' ? 'selected' : ''}>↺ İşaretleri Temizle</option>`;
+
+  return `
+    <div class="preset-row" style="margin-bottom:8px;">
+      <button class="preset-btn" data-bulk-frange="7" type="button">Son 7 Gün</button>
+      <button class="preset-btn" data-bulk-frange="14" type="button">Son 14 Gün</button>
+      <button class="preset-btn" data-bulk-frange="30" type="button">30 Gün</button>
+      <button class="preset-btn" data-bulk-frange="month" type="button">Bu Ay</button>
+    </div>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label class="form-label" for="bulk-f-start">Başlangıç Tarihi</label>
+        <input id="bulk-f-start" class="form-input" type="date" value="${weekAgo}" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="bulk-f-end">Bitiş Tarihi</label>
+        <input id="bulk-f-end" class="form-input" type="date" value="${today}" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="bulk-f-status">Uygulanacak Durum</label>
+      <select id="bulk-f-status" class="form-select">${statusOptions}</select>
+    </div>
+    <div class="calc-preview" style="margin-bottom:8px;">
+      <div id="bulk-f-preview" class="calc-preview-big">7 Gün İşaretlenecek</div>
+      <div class="calc-preview-sub">Oruç borcu ve tutulan sayacı otomatik güncellenir</div>
+    </div>
+    <button id="btn-apply-bulk-fast" class="btn btn-primary btn-block" type="button">Toplu İşaretle</button>
   `;
 }
 

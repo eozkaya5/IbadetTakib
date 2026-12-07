@@ -103,12 +103,28 @@ export function formatTableDateTR(isoStr) {
 }
 
 export const FAST_TYPES = {
-  kaza: { label: 'Kaza Orucu', short: 'Kaza', color: '#10B981', badgeBg: 'rgba(16, 185, 129, 0.14)' },
-  ramazan: { label: 'Ramazan Orucu', short: 'Ramazan', color: '#059669', badgeBg: 'rgba(5, 150, 105, 0.14)' },
-  nafile: { label: 'Nafile Oruç', short: 'Nafile', color: '#3B82F6', badgeBg: 'rgba(59, 130, 246, 0.14)' },
-  adak: { label: 'Adak Orucu', short: 'Adak', color: '#D97706', badgeBg: 'rgba(217, 119, 6, 0.14)' },
-  kefaret: { label: 'Kefaret Orucu', short: 'Kefaret', color: '#DC2626', badgeBg: 'rgba(220, 38, 38, 0.14)' }
+  kaza: { label: 'Kaza Orucu', short: 'Kaza', color: '#F59E0B', badgeBg: 'rgba(245, 158, 11, 0.16)', cellBg: '#F59E0B', cellText: '#09131E', symbol: '✓' },
+  ramazan: { label: 'Ramazan Orucu', short: 'Ramazan', color: '#10B981', badgeBg: 'rgba(16, 185, 129, 0.16)', cellBg: '#10B981', cellText: '#FFFFFF', symbol: '✓' },
+  debt: { label: 'Oruç Borcu', short: 'Borç ✕', color: '#EF4444', badgeBg: 'rgba(239, 68, 68, 0.16)', cellBg: '#DC2626', cellText: '#FFFFFF', symbol: '✕' },
+  nafile: { label: 'Nafile Oruç', short: 'Nafile', color: '#3B82F6', badgeBg: 'rgba(59, 130, 246, 0.16)', cellBg: '#2563EB', cellText: '#FFFFFF', symbol: '🌙' },
+  adak: { label: 'Adak Orucu', short: 'Adak', color: '#EA580C', badgeBg: 'rgba(234, 88, 12, 0.16)', cellBg: '#EA580C', cellText: '#FFFFFF', symbol: '✦' },
+  kefaret: { label: 'Kefaret Orucu', short: 'Kefaret', color: '#8B5CF6', badgeBg: 'rgba(139, 92, 246, 0.16)', cellBg: '#7C3AED', cellText: '#FFFFFF', symbol: '✦' }
 };
+
+export const FAST_STAMP_ORDER = ['ramazan', 'kaza', 'debt', 'nafile', 'adak', 'kefaret'];
+
+export function getDateRangeISO(startIso, endIso, maxDays = 120) {
+  if (!startIso || !endIso) return [];
+  let s = startIso <= endIso ? startIso : endIso;
+  const e = startIso <= endIso ? endIso : startIso;
+  const result = [];
+  let cur = s;
+  while (cur <= e && result.length < maxDays) {
+    result.push(cur);
+    cur = shiftDateISO(cur, 1);
+  }
+  return result;
+}
 
 export const MONTHS_TR = [
   'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',

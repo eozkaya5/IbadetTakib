@@ -4,8 +4,11 @@ import { store } from './store.js';
 import {
   PRAYER_LIST,
   PRAYER_STATUSES,
+  FAST_TYPES,
   getTodayStr,
   shiftDateISO,
+  getDateRangeISO,
+  getActivePrayers,
   getTodayHeaderTR,
   formatNumber,
   calculateKazaDays,
@@ -24,6 +27,8 @@ import {
   renderZikir,
   renderMore,
   renderCityPickerModal,
+  renderBulkPrayerModal,
+  renderBulkFastModal,
   renderHatimSettingsModal,
   renderYasinSettingsModal,
   renderAddZikirModal,
@@ -54,6 +59,7 @@ const appState = {
   dashboardDate: getTodayStr(),
   matrixEndDate: getTodayStr(),
   activeStamp: 'done', // 'done' | 'kaza_done' | 'missed' | 'mosque' | 'sunnah' | 'exempt' | 'clear'
+  activeFastStamp: 'kaza', // 'ramazan' | 'kaza' | 'debt' | 'nafile' | 'adak' | 'kefaret' | 'clear'
   quoteOffset: 0,
   guide: {
     prayerKey: 'sabah',
@@ -173,7 +179,8 @@ function render() {
     case 'oruc':
       mainEl.innerHTML = renderOruc(state, summary, {
         calYear: appState.calYear,
-        calMonth: appState.calMonth
+        calMonth: appState.calMonth,
+        activeFastStamp: appState.activeFastStamp
       });
       break;
     case 'zikir':
@@ -655,6 +662,120 @@ mainEl.addEventListener('click', (e) => {
     case 'open-matrix-view':
       appState.namazSubTab = 'matrix';
       setTab('namaz');
+      break;
+
+    case 'open-bulk-prayer': {
+      const activePrayers = getActivePrayers(store.state.settings.includeVitir);
+      openModal('Toplu Namaz Tikleme', renderBulkPrayerModal(activePrayers, appState.activeStamp), () => {
+        const startEl = document.getElementById('bulk-p-start');
+        const endEl = document.getElementById('bulk-p-end');
+        const statusEl = document.getElementById('bulk-p-status');
+        const prevEl = document.getElementById('bulk-p-preview');
+
+        const updatePreview = () => {
+          const days = getDateRangeISO(startEl.value, endEl.value, 120).length;
+          const keys = [...modalBodyEl.querySelectorAll('.bulk-prayer-cb:checked')].map((c) => c.value);
+          prevEl.textContent = `${days} Gün × ${keys.length} Vakit (${days * keys.length} vakit)`;
+        };
+
+        modalBodyEl.querySelectorAll('[data-bulk-range]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const today = getTodayStr();
+            const r = btn.dataset.bulkRange;
+            if (r === 'month') {
+              startEl.value = `${today.slice(0, 8)}01`;
+              endEl.value = today;
+            } else {
+              startEl.value = shiftDateISO(today, -(Number(r) - 1));
+              endEl.value = today;
+            }
+            updatePreview();
+          });
+        });
+
+        modalBodyEl.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', updatePreview));
+        updatePreview();
+
+        document.getElementById('btn-apply-bulk-prayer').addEventListener('click', () => {
+          const keys = [...modalBodyEl.querySelectorAll('.bulk-prayer-cb:checked')].map((c) => c.value);
+          if (keys.length === 0) {
+            showToast('En az bir vakit seçin.');
+            return;
+          }
+          const changed = store.bulkStampPrayers({
+            startDate: startEl.value,
+            endDate: endEl.value,
+            prayerKeys: keys,
+            status: statusEl.value
+          });
+          triggerHaptic(haptics, 22);
+          closeModal();
+          showToast(`${changed} vakit toplu olarak güncellendi ✓`, true);
+        });
+      });
+      break;
+    }
+
+    case 'set-fast-stamp':
+      appState.activeFastStamp = target.dataset.stamp || 'kaza';
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'stamp-fast-day': {
+      const dateStr = target.dataset.date;
+      const res = store.stampFastDate(dateStr, appState.activeFastStamp);
+      triggerHaptic(haptics, 12);
+      if (res && FAST_TYPES[res]) {
+        showToast(`${FAST_TYPES[res].label} işaretlendi`, true);
+      } else {
+        showToast('Oruç işareti kaldırıldı', true);
+      }
+      break;
+    }
+
+    case 'open-bulk-fast':
+      openModal('Toplu Oruç Tikleme', renderBulkFastModal(appState.activeFastStamp), () => {
+        const startEl = document.getElementById('bulk-f-start');
+        const endEl = document.getElementById('bulk-f-end');
+        const statusEl = document.getElementById('bulk-f-status');
+        const prevEl = document.getElementById('bulk-f-preview');
+
+        const updatePreview = () => {
+          const days = getDateRangeISO(startEl.value, endEl.value, 120).length;
+          prevEl.textContent = `${days} Gün İşaretlenecek`;
+        };
+
+        modalBodyEl.querySelectorAll('[data-bulk-frange]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const today = getTodayStr();
+            const r = btn.dataset.bulkFrange;
+            if (r === 'month') {
+              startEl.value = `${today.slice(0, 8)}01`;
+              endEl.value = today;
+            } else {
+              startEl.value = shiftDateISO(today, -(Number(r) - 1));
+              endEl.value = today;
+            }
+            updatePreview();
+          });
+        });
+
+        startEl.addEventListener('change', updatePreview);
+        endEl.addEventListener('change', updatePreview);
+        updatePreview();
+
+        document.getElementById('btn-apply-bulk-fast').addEventListener('click', () => {
+          const changed = store.bulkStampFasts({
+            startDate: startEl.value,
+            endDate: endEl.value,
+            status: statusEl.value
+          });
+          triggerHaptic(haptics, 22);
+          closeModal();
+          showToast(`${changed} gün toplu olarak güncellendi ✓`, true);
+        });
+      });
       break;
 
     case 'matrix-prev':

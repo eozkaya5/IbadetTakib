@@ -1,6 +1,6 @@
 // Yerel veri deposu (localStorage), Geri Al (Undo) yığını ve JSON yedekleme
 
-import { getTodayStr, getActivePrayers, PRAYER_LIST, PRAYER_STATUSES, FAST_TYPES } from './utils.js';
+import { getTodayStr, getDateRangeISO, getActivePrayers, PRAYER_LIST, PRAYER_STATUSES, FAST_TYPES } from './utils.js';
 import { DEFAULT_ZIKIR_LIST } from './islamic.js';
 
 const STORAGE_KEY = 'ibadet_takip_data_v1';
@@ -346,6 +346,50 @@ class IbadetStore {
     this._notify();
   }
 
+  /**
+   * Tarih aralığındaki seçili vakitleri toplu olarak işaretler (borçlarla otomatik senkronize).
+   */
+  bulkStampPrayers({ startDate, endDate, prayerKeys, status }) {
+    const dates = getDateRangeISO(startDate, endDate, 120);
+    if (dates.length === 0 || !Array.isArray(prayerKeys) || prayerKeys.length === 0) return 0;
+
+    const newStatus = status === 'clear' ? null : status;
+    this._pushUndo(`Toplu namaz (${dates.length} gün)`);
+
+    let changed = 0;
+    for (const date of dates) {
+      if (!this.state.prayers.daily[date]) this.state.prayers.daily[date] = {};
+      for (const key of prayerKeys) {
+        const prevStatus = this.state.prayers.daily[date][key] || null;
+        if (prevStatus === newStatus) continue;
+
+        if (prevStatus === 'missed') {
+          this.state.prayers.debt[key] = Math.max(0, (this.state.prayers.debt[key] || 0) - 1);
+        } else if (prevStatus === 'kaza_done') {
+          this.state.prayers.completedKaza[key] = Math.max(0, (this.state.prayers.completedKaza[key] || 0) - 1);
+        }
+
+        if (!newStatus) {
+          delete this.state.prayers.daily[date][key];
+        } else {
+          this.state.prayers.daily[date][key] = newStatus;
+        }
+
+        if (newStatus === 'missed') {
+          this.state.prayers.debt[key] = (this.state.prayers.debt[key] || 0) + 1;
+        } else if (newStatus === 'kaza_done') {
+          this.state.prayers.completedKaza[key] = (this.state.prayers.completedKaza[key] || 0) + 1;
+        }
+        changed++;
+      }
+    }
+
+    const lbl = newStatus ? (PRAYER_STATUSES[newStatus]?.label || newStatus) : 'Temizlendi';
+    this._addLog('namaz', `Toplu İşlem: ${lbl}`, `${startDate} → ${endDate} (${changed} vakit)`, 0);
+    this._notify();
+    return changed;
+  }
+
   // --- ORUÇ İŞLEMLERİ ---
 
   addFastDebt(days = 1, kind = 'kaza', note = '') {
@@ -442,6 +486,119 @@ class IbadetStore {
     this._addLog('oruc', 'Kayıt Silindi', `${rec.date} (${FAST_TYPES[rec.type]?.short || rec.type})`, 0);
     this._notify();
     return true;
+  }
+
+  /**
+   * Oruç takviminde tek bir günü doğrudan işaretler/değiştirir (borçlarla otomatik senkronize).
+   */
+  stampFastDate(dateStr, status) {
+    const date = dateStr || getTodayStr();
+    const desired = status === 'clear' ? null : status;
+    const existingIdx = this.state.fasts.records.findIndex((r) => r.date === date);
+    const existing = existingIdx !== -1 ? this.state.fasts.records[existingIdx] : null;
+    const nextType = existing && existing.type === desired ? null : desired;
+
+    if (!existing && !nextType) return null;
+    this._pushUndo(`Oruç (${date})`);
+
+    // Eski kaydın etkisini geri al
+    if (existing) {
+      this.state.fasts.records.splice(existingIdx, 1);
+      if (existing.type === 'kaza') {
+        this.state.fasts.debt += 1;
+        this.state.fasts.completedKaza = Math.max(0, this.state.fasts.completedKaza - 1);
+      } else if (existing.type === 'debt') {
+        this.state.fasts.debt = Math.max(0, this.state.fasts.debt - 1);
+      } else if (existing.type === 'kefaret') {
+        this.state.fasts.kefaretDebt += 1;
+        this.state.fasts.kefaretCompleted = Math.max(0, this.state.fasts.kefaretCompleted - 1);
+      }
+    }
+
+    // Yeni kaydı uygula
+    if (nextType) {
+      this.state.fasts.records.unshift({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        date,
+        type: nextType,
+        note: '',
+        createdAt: new Date().toISOString()
+      });
+
+      if (nextType === 'kaza') {
+        if (this.state.fasts.debt > 0) this.state.fasts.debt -= 1;
+        this.state.fasts.completedKaza += 1;
+        this._addLog('oruc', 'Kaza Orucu Tutuldu', date, -1);
+      } else if (nextType === 'debt') {
+        this.state.fasts.debt += 1;
+        this._addLog('oruc', 'Oruç Borcu İşaretlendi', date, 1);
+      } else if (nextType === 'kefaret') {
+        if (this.state.fasts.kefaretDebt > 0) this.state.fasts.kefaretDebt -= 1;
+        this.state.fasts.kefaretCompleted += 1;
+        this._addLog('oruc', 'Kefaret Orucu Tutuldu', date, -1);
+      } else {
+        this._addLog('oruc', `${FAST_TYPES[nextType]?.label || nextType}`, date, 0);
+      }
+    }
+
+    this._notify();
+    return nextType;
+  }
+
+  /**
+   * Tarih aralığındaki tüm günleri toplu olarak oruç durumuyla işaretler.
+   */
+  bulkStampFasts({ startDate, endDate, status }) {
+    const dates = getDateRangeISO(startDate, endDate, 120);
+    if (dates.length === 0) return 0;
+
+    const desired = status === 'clear' ? null : status;
+    this._pushUndo(`Toplu oruç (${dates.length} gün)`);
+
+    let changed = 0;
+    for (const date of dates) {
+      const existingIdx = this.state.fasts.records.findIndex((r) => r.date === date);
+      const existing = existingIdx !== -1 ? this.state.fasts.records[existingIdx] : null;
+      if ((existing?.type || null) === desired) continue;
+
+      if (existing) {
+        this.state.fasts.records.splice(existingIdx, 1);
+        if (existing.type === 'kaza') {
+          this.state.fasts.debt += 1;
+          this.state.fasts.completedKaza = Math.max(0, this.state.fasts.completedKaza - 1);
+        } else if (existing.type === 'debt') {
+          this.state.fasts.debt = Math.max(0, this.state.fasts.debt - 1);
+        } else if (existing.type === 'kefaret') {
+          this.state.fasts.kefaretDebt += 1;
+          this.state.fasts.kefaretCompleted = Math.max(0, this.state.fasts.kefaretCompleted - 1);
+        }
+      }
+
+      if (desired) {
+        this.state.fasts.records.unshift({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          date,
+          type: desired,
+          note: 'Toplu kayıt',
+          createdAt: new Date().toISOString()
+        });
+        if (desired === 'kaza') {
+          if (this.state.fasts.debt > 0) this.state.fasts.debt -= 1;
+          this.state.fasts.completedKaza += 1;
+        } else if (desired === 'debt') {
+          this.state.fasts.debt += 1;
+        } else if (desired === 'kefaret') {
+          if (this.state.fasts.kefaretDebt > 0) this.state.fasts.kefaretDebt -= 1;
+          this.state.fasts.kefaretCompleted += 1;
+        }
+      }
+      changed++;
+    }
+
+    const lbl = desired ? (FAST_TYPES[desired]?.label || desired) : 'Temizlendi';
+    this._addLog('oruc', `Toplu Oruç: ${lbl}`, `${startDate} → ${endDate} (${changed} gün)`, 0);
+    this._notify();
+    return changed;
   }
 
   // --- ZİKİRMATİK İŞLEMLERİ ---
@@ -713,8 +870,8 @@ class IbadetStore {
     const totalFastPool = totalFastDebt + totalFastKazaDone;
     const fastProgressPct = totalFastPool > 0 ? Math.round((totalFastKazaDone / totalFastPool) * 100) : (totalFastDebt === 0 ? 100 : 0);
 
-    // Toplam tutulan tüm oruçlar (kaza + ramazan + nafile + adak + kefaret)
-    const fastCountsByType = { kaza: 0, ramazan: 0, nafile: 0, adak: 0, kefaret: 0 };
+    // Toplam tutulan tüm oruçlar (kaza + ramazan + debt + nafile + adak + kefaret)
+    const fastCountsByType = { kaza: 0, ramazan: 0, debt: 0, nafile: 0, adak: 0, kefaret: 0 };
     for (const r of this.state.fasts.records) {
       if (fastCountsByType[r.type] !== undefined) {
         fastCountsByType[r.type]++;
