@@ -1181,7 +1181,7 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
 }
 
 // 5. DİĞER EKRANI (İstatistik | Mübarek Günler | Ayarlar)
-export function renderMore(state, summary, { moreSubTab }) {
+export function renderMore(state, summary, { moreSubTab, authState }) {
   const subTabs = `
     <div class="segmented">
       <button class="seg-btn ${moreSubTab === 'stats' ? 'active' : ''}" data-action="set-more-subtab" data-subtab="stats" type="button">İstatistik</button>
@@ -1235,7 +1235,7 @@ export function renderMore(state, summary, { moreSubTab }) {
   }
 
   if (moreSubTab === 'settings') {
-    return `${subTabs}${renderSettings(state)}`;
+    return `${subTabs}${renderSettings(state, authState)}`;
   }
 
   return `${subTabs}${renderStats(state, summary)}`;
@@ -1351,13 +1351,54 @@ export function renderStats(state, summary) {
 }
 
 // AYARLAR İÇERİĞİ
-export function renderSettings(state) {
+export function renderSettings(state, authState) {
   const s = state.settings;
+  const user = authState?.user || null;
   const cityOptions = TURKEY_CITIES.map(
     (c) => `<option value="${escapeHTML(c.name)}" ${c.name === s.city ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
   ).join('');
 
+  const accountSection = user
+    ? `
+    <section class="card">
+      <div class="profile-hero" style="margin-bottom:12px;">
+        <div class="profile-avatar-lg">
+          ${user.photoURL ? `<img src="${escapeHTML(user.photoURL)}" alt="" />` : escapeHTML(authState.getInitials())}
+        </div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHTML(user.name)}</div>
+          <div style="font-size:0.76rem;opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHTML(user.email)}</div>
+          <div style="margin-top:5px;">
+            <span class="badge ${user.isCloud ? 'badge-green' : 'badge-gold'}">
+              ${user.isCloud ? '☁️ Bulut Senkronize' : '💾 Yerel Hesap'}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div class="btn-row">
+        ${
+          user.isCloud
+            ? `<button class="btn btn-primary btn-sm" data-action="sync-cloud-now" type="button">☁️ Şimdi Senkronize Et</button>`
+            : `<button class="btn btn-soft btn-sm" data-action="open-firebase-setup" type="button">☁️ Google Bulutu Bağla</button>`
+        }
+        <button class="btn btn-danger-soft btn-sm" data-action="auth-logout" type="button">Çıkış Yap</button>
+      </div>
+    </section>`
+    : `
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Hesap &amp; Bulut Yedekleme</h2>
+          <p class="card-subtitle">Verilerinizi kaybetmemek için Google veya e-posta ile giriş yapın</p>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" data-action="open-auth-modal" data-mode="login" type="button">👤 Giriş Yap / Hesap Oluştur</button>
+      </div>
+    </section>`;
+
   return `
+    ${accountSection}
     <section class="card">
       <div class="card-header">
         <h2 class="card-title">İbadet Tercihleri</h2>
@@ -1446,6 +1487,120 @@ export function renderSettings(state) {
 }
 
 // --- MODAL İÇERİKLERİ ---
+
+export function renderAuthModal(mode = 'login', isCloudReady = false) {
+  const isReg = mode === 'register';
+  return `
+    <div class="segmented" style="margin-bottom:10px;">
+      <button class="seg-btn ${!isReg ? 'active' : ''}" data-auth-tab="login" type="button">Giriş Yap</button>
+      <button class="seg-btn ${isReg ? 'active' : ''}" data-auth-tab="register" type="button">Hesap Oluştur</button>
+    </div>
+
+    <button id="btn-google-signin" class="btn-google" type="button">
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+      </svg>
+      <span>Google ile Devam Et</span>
+    </button>
+
+    <div class="auth-divider">veya e-posta ile</div>
+
+    <div id="auth-error-box" class="auth-error hidden"></div>
+
+    <div id="auth-name-group" class="form-group ${isReg ? '' : 'hidden'}">
+      <label class="form-label" for="auth-name">Ad Soyad</label>
+      <input id="auth-name" class="form-input" type="text" maxlength="60" placeholder="Adınız Soyadınız" />
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="auth-email">E-posta Adresi</label>
+      <input id="auth-email" class="form-input" type="email" autocomplete="email" placeholder="ornek@eposta.com" />
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="auth-password">Şifre</label>
+      <input id="auth-password" class="form-input" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="En az 6 karakter" />
+    </div>
+
+    <button id="btn-auth-submit" class="btn btn-primary btn-block" type="button">
+      ${isReg ? 'Hesap Oluştur' : 'Giriş Yap'}
+    </button>
+
+    <div style="text-align:center;margin-top:6px;">
+      <span class="form-hint">
+        ${
+          isCloudReady
+            ? '☁️ Bulut senkronizasyonu aktif — verileriniz hesabınıza otomatik yedeklenir.'
+            : '💾 Şu an yerel hesap modunda. Google ile bulut senkronizasyonu için <button id="btn-inline-fb-setup" style="border:none;background:none;color:var(--gold);font-weight:700;cursor:pointer;padding:0;" type="button">Firebase bağlayın</button>.'
+        }
+      </span>
+    </div>
+  `;
+}
+
+export function renderProfileModal(authState) {
+  const user = authState.user;
+  return `
+    <div class="profile-hero">
+      <div class="profile-avatar-lg">
+        ${user.photoURL ? `<img src="${escapeHTML(user.photoURL)}" alt="" />` : escapeHTML(authState.getInitials())}
+      </div>
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:800;font-size:1.02rem;">${escapeHTML(user.name)}</div>
+        <div style="font-size:0.78rem;opacity:0.82;">${escapeHTML(user.email)}</div>
+        <div style="margin-top:6px;">
+          <span class="badge ${user.isCloud ? 'badge-green' : 'badge-gold'}">
+            ${user.isCloud ? '☁️ Bulut Senkronize' : '💾 Cihazda Kayıtlı (Yerel)'}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    ${
+      user.isCloud
+        ? `<button id="btn-modal-sync-now" class="btn btn-primary btn-block" type="button">☁️ Verileri Buluta Şimdi Kaydet</button>`
+        : `<button id="btn-modal-connect-cloud" class="btn btn-soft btn-block" type="button">☁️ Google ile Bulut Yedeklemeyi Aktifleştir</button>`
+    }
+
+    <div class="btn-row">
+      <button id="btn-modal-export" class="btn btn-subtle" type="button">⬇ JSON Yedek</button>
+      <button id="btn-modal-logout" class="btn btn-danger-soft" type="button">Çıkış Yap</button>
+    </div>
+  `;
+}
+
+export function renderFirebaseSetupModal(existingCfg) {
+  const placeholder = `{
+  "apiKey": "...",
+  "authDomain": "proje.firebaseapp.com",
+  "projectId": "proje-id",
+  "appId": "..."
+}`;
+  return `
+    <p class="form-hint" style="margin:0;">
+      <strong>Google ile Giriş</strong> ve cihazlar arası <strong>bulut senkronizasyonu</strong> için ücretsiz Firebase projenizin Web yapılandırmasını yapıştırın:
+    </p>
+    <div class="install-step">
+      <span class="install-step-num">1</span>
+      <div><a href="https://console.firebase.google.com" target="_blank" rel="noopener" style="color:var(--gold);font-weight:700;">console.firebase.google.com</a> adresinden ücretsiz proje oluşturun → <strong>Authentication</strong> (Google &amp; E-posta açın) ve <strong>Firestore Database</strong> oluşturun.</div>
+    </div>
+    <div class="install-step">
+      <span class="install-step-num">2</span>
+      <div>Proje Ayarları → Web Uygulaması (<code>&lt;/&gt;</code>) ekleyin ve <code>firebaseConfig</code> JSON bilgisini aşağıya yapıştırın.</div>
+    </div>
+    <div class="form-group" style="margin-top:6px;">
+      <label class="form-label" for="fb-config-json">Firebase Config (JSON)</label>
+      <textarea id="fb-config-json" class="form-input" rows="6" style="font-family:monospace;font-size:0.78rem;" placeholder='${placeholder}'>${existingCfg ? escapeHTML(JSON.stringify(existingCfg, null, 2)) : ''}</textarea>
+    </div>
+    <div class="btn-row">
+      <button id="btn-save-fb-config" class="btn btn-primary" type="button">Kaydet &amp; Aktifleştir</button>
+      ${existingCfg ? `<button id="btn-clear-fb-config" class="btn btn-danger-soft" type="button">Bağlantıyı Kaldır</button>` : ''}
+    </div>
+  `;
+}
 
 export function renderCityPickerModal(currentCity) {
   const options = TURKEY_CITIES.map(

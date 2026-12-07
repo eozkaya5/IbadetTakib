@@ -1,10 +1,12 @@
-const CACHE_NAME = 'ibadet-takip-v1.5.0';
+const CACHE_NAME = 'ibadet-takip-v1.6.0';
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/styles.css',
   './js/utils.js',
+  './js/firebase-config.js',
+  './js/auth.js',
   './js/prayerTimes.js',
   './js/prayerGuide.js',
   './js/islamic.js',

@@ -1,6 +1,8 @@
 // Ana uygulama denetleyicisi: Gezinme, canlı vakit sayacı, zikirmatik, takvim, PWA ve tema
 
 import { store } from './store.js';
+import { auth } from './auth.js';
+import { getFirebaseConfig, saveCustomFirebaseConfig, clearCustomFirebaseConfig } from './firebase-config.js';
 import {
   PRAYER_LIST,
   PRAYER_STATUSES,
@@ -26,6 +28,9 @@ import {
   renderOruc,
   renderZikir,
   renderMore,
+  renderAuthModal,
+  renderProfileModal,
+  renderFirebaseSetupModal,
   renderCityPickerModal,
   renderBulkPrayerModal,
   renderBulkFastModal,
@@ -80,6 +85,8 @@ const mainEl = document.getElementById('main-content');
 const headerTitleEl = document.getElementById('header-title');
 const headerSubtitleEl = document.getElementById('header-subtitle');
 const undoHeaderBtn = document.getElementById('btn-undo-header');
+const accountHeaderBtn = document.getElementById('btn-account-header');
+const accountBtnContent = document.getElementById('account-btn-content');
 const installHeaderBtn = document.getElementById('btn-install-header');
 const modalOverlay = document.getElementById('modal-overlay');
 const modalTitleEl = document.getElementById('modal-title');
@@ -152,6 +159,17 @@ function render() {
     : getTodayHeaderTR();
   undoHeaderBtn.disabled = !store.canUndo();
 
+  // Üst Hesap Butonu Güncelleme
+  if (auth.user) {
+    accountHeaderBtn.classList.add('signed-in');
+    accountBtnContent.innerHTML = auth.user.photoURL
+      ? `<img src="${auth.user.photoURL}" alt="" /><span class="sync-dot ${auth.user.isCloud ? '' : 'local'}"></span>`
+      : `<span>${auth.getInitials()}</span><span class="sync-dot ${auth.user.isCloud ? '' : 'local'}"></span>`;
+  } else {
+    accountHeaderBtn.classList.remove('signed-in');
+    accountBtnContent.textContent = 'Giriş';
+  }
+
   const canInstall = Boolean(appState.deferredPrompt) || (isIOSDevice() && !isStandaloneMode());
   installHeaderBtn.classList.toggle('hidden', !canInstall);
 
@@ -191,7 +209,8 @@ function render() {
       break;
     case 'more':
       mainEl.innerHTML = renderMore(state, summary, {
-        moreSubTab: appState.moreSubTab
+        moreSubTab: appState.moreSubTab,
+        authState: auth
       });
       break;
   }
@@ -264,6 +283,141 @@ function handleUndo() {
 
 undoHeaderBtn.addEventListener('click', handleUndo);
 toastUndoBtn.addEventListener('click', handleUndo);
+
+// --- HESAP / GİRİŞ / PROFİL MODALLARI ---
+
+function openFirebaseSetup() {
+  openModal('Google Bulut (Firebase) Bağlantısı', renderFirebaseSetupModal(getFirebaseConfig()), () => {
+    document.getElementById('btn-save-fb-config').addEventListener('click', async () => {
+      try {
+        const raw = document.getElementById('fb-config-json').value.trim();
+        const parsed = JSON.parse(raw);
+        saveCustomFirebaseConfig(parsed);
+        closeModal();
+        showToast('Firebase kaydedildi! Bulut bağlantısı başlatılıyor...');
+        await auth.init((cloudData) => {
+          store.importJSON(JSON.stringify({ data: cloudData }));
+        });
+        openAuthModal('login');
+      } catch (e) {
+        showToast(e.message || 'Geçerli bir JSON formatı girin.');
+      }
+    });
+
+    const clearBtn = document.getElementById('btn-clear-fb-config');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        clearCustomFirebaseConfig();
+        closeModal();
+        showToast('Firebase bağlantısı kaldırıldı.');
+        render();
+      });
+    }
+  });
+}
+
+function openAuthModal(initialMode = 'login') {
+  let mode = initialMode;
+  openModal('Hesap & Giriş', renderAuthModal(mode, auth.isCloudReady), () => {
+    const errBox = document.getElementById('auth-error-box');
+    const nameGroup = document.getElementById('auth-name-group');
+    const submitBtn = document.getElementById('btn-auth-submit');
+
+    const showErr = (msg) => {
+      errBox.textContent = msg;
+      errBox.classList.remove('hidden');
+    };
+
+    modalBodyEl.querySelectorAll('[data-auth-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.authTab;
+        modalBodyEl.querySelectorAll('[data-auth-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+        nameGroup.classList.toggle('hidden', mode !== 'register');
+        submitBtn.textContent = mode === 'register' ? 'Hesap Oluştur' : 'Giriş Yap';
+        errBox.classList.add('hidden');
+      });
+    });
+
+    const inlineFb = document.getElementById('btn-inline-fb-setup');
+    if (inlineFb) inlineFb.addEventListener('click', openFirebaseSetup);
+
+    document.getElementById('btn-google-signin').addEventListener('click', async () => {
+      errBox.classList.add('hidden');
+      try {
+        await auth.signInWithGoogle();
+        closeModal();
+        showToast('Google hesabınızla giriş yapıldı ✓');
+      } catch (err) {
+        if (err?.code === 'FIREBASE_NOT_CONFIGURED') {
+          openFirebaseSetup();
+        } else {
+          showErr(err?.message || 'Google ile giriş başarısız oldu.');
+        }
+      }
+    });
+
+    submitBtn.addEventListener('click', async () => {
+      errBox.classList.add('hidden');
+      const name = document.getElementById('auth-name')?.value || '';
+      const email = document.getElementById('auth-email').value;
+      const password = document.getElementById('auth-password').value;
+      try {
+        if (mode === 'register') {
+          await auth.registerWithEmail({ name, email, password });
+          if (auth.user?.isCloud) await auth.pushToCloud(store.state);
+          closeModal();
+          showToast('Hesabınız oluşturuldu ve verileriniz bağlandı ✓');
+        } else {
+          await auth.loginWithEmail({ email, password });
+          closeModal();
+          showToast(`Hoş geldiniz, ${auth.user?.name || ''}!`);
+        }
+      } catch (err) {
+        showErr(err?.message || 'İşlem tamamlanamadı.');
+      }
+    });
+  });
+}
+
+function openProfileModal() {
+  if (!auth.user) {
+    openAuthModal('login');
+    return;
+  }
+  openModal('Hesabım', renderProfileModal(auth), () => {
+    const syncBtn = document.getElementById('btn-modal-sync-now');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        const ok = await auth.pushToCloud(store.state);
+        closeModal();
+        showToast(ok ? 'Verileriniz buluta senkronize edildi ☁️' : 'Senkronizasyon başarısız oldu.');
+      });
+    }
+    const connectBtn = document.getElementById('btn-modal-connect-cloud');
+    if (connectBtn) connectBtn.addEventListener('click', openFirebaseSetup);
+
+    document.getElementById('btn-modal-export').addEventListener('click', () => {
+      const blob = new Blob([store.exportJSON()], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ibadet-takip-yedek-${getTodayStr()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Yedek dosyası indirildi.');
+    });
+
+    document.getElementById('btn-modal-logout').addEventListener('click', async () => {
+      await auth.logout();
+      closeModal();
+      showToast('Hesaptan çıkış yapıldı.');
+    });
+  });
+}
+
+accountHeaderBtn.addEventListener('click', openProfileModal);
 
 // PWA Kurulum Akışı
 async function triggerInstallFlow() {
@@ -1033,6 +1187,24 @@ mainEl.addEventListener('click', (e) => {
       }
       break;
 
+    case 'open-auth-modal':
+      openAuthModal(target.dataset.mode || 'login');
+      break;
+
+    case 'open-firebase-setup':
+      openFirebaseSetup();
+      break;
+
+    case 'sync-cloud-now':
+      auth.pushToCloud(store.state).then((ok) => {
+        showToast(ok ? 'Verileriniz buluta kaydedildi ☁️' : 'Bulut kaydı başarısız.');
+      });
+      break;
+
+    case 'auth-logout':
+      auth.logout().then(() => showToast('Hesaptan çıkış yapıldı.'));
+      break;
+
     case 'set-theme':
       store.updateSettings({ theme: target.dataset.themeVal });
       triggerHaptic(haptics, 8);
@@ -1100,8 +1272,23 @@ importInput.addEventListener('change', async (e) => {
   }
 });
 
-// Store güncellendiğinde yeniden çiz
-store.subscribe(() => render());
+// Store güncellendiğinde yeniden çiz ve bulut aktifse otomatik kaydet
+store.subscribe((nextState) => {
+  render();
+  auth.scheduleCloudSave(nextState);
+});
+
+auth.subscribe(() => render());
+
+// Auth & Bulut Senkronizasyon başlat
+auth.init((cloudData) => {
+  try {
+    store.importJSON(JSON.stringify({ data: cloudData }));
+    showToast('Bulut verileriniz yüklendi ☁️');
+  } catch {
+    // sessiz geç
+  }
+});
 
 // Service Worker Kaydı (Çevrimdışı Çalışma)
 if ('serviceWorker' in navigator) {
