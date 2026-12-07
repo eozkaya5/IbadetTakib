@@ -239,7 +239,7 @@ function playCurrentGuideStep() {
   g.playing = true;
   render();
   const step = g.steps[g.stepIndex];
-  hocaVoice.speak(step.speak || step.tr, {
+  hocaVoice.speakStep(step, {
     muted: g.muted,
     rate: g.rate,
     onEnd: () => {

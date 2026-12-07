@@ -380,6 +380,7 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
             ${renderPostureSVG(step.posture)}
           </div>
 
+          ${step.reciter ? `<span class="badge badge-gold">🎙 İmam Kıraati: ${escapeHTML(step.reciter)}</span>` : ''}
           <h2 class="guide-step-title">${escapeHTML(step.title)}</h2>
           <div class="guide-arabic">${escapeHTML(step.arabic)}</div>
           <p class="guide-tr">${escapeHTML(step.tr)}</p>

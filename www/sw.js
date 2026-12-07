@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v1.6.0';
+const CACHE_NAME = 'ibadet-takip-v1.7.0';
 const ASSETS = [
   './',
   './index.html',
@@ -15,7 +15,13 @@ const ASSETS = [
   './js/app.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './images/postures/tekbir.png',
+  './images/postures/kiyam.png',
+  './images/postures/ruku.png',
+  './images/postures/secde.png',
+  './images/postures/kade.png',
+  './images/postures/selam.png'
 ];
 
 self.addEventListener('install', (event) => {
