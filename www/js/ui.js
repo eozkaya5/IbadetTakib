@@ -2,11 +2,16 @@
 
 import {
   FAST_TYPES,
+  PRAYER_STATUSES,
+  PRAYER_STATUS_ORDER,
   MONTHS_TR,
   DAYS_SHORT_TR,
   getTodayStr,
+  shiftDateISO,
   formatDateISO,
   formatDateTR,
+  formatShortDateTR,
+  formatTableDateTR,
   formatDateTimeTR,
   formatNumber,
   getActivePrayers,
@@ -74,22 +79,44 @@ function renderVakitBanner(cityName) {
 }
 
 // 1. ÖZET (DASHBOARD)
-export function renderDashboard(state, summary, { showInstallBanner, quoteOffset }) {
+export function renderDashboard(state, summary, { showInstallBanner, quoteOffset, dashboardDate, activeStamp }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
   const today = getTodayStr();
-  const todayDaily = state.prayers.daily[today] || {};
+  const viewDate = dashboardDate || today;
+  const dayDaily = state.prayers.daily[viewDate] || {};
+  const dayDoneCount = activePrayers.filter((p) => PRAYER_STATUSES[dayDaily[p.key]]?.countsAsDone).length;
   const streak = computeStreak(state.logs, state.prayers.daily);
   const eta = estimateFinishDate(summary.totalPrayerDebt, state.settings.dailyKazaGoal);
   const goalPct = Math.min(100, Math.round((summary.todayKazaCount / Math.max(1, state.settings.dailyKazaGoal)) * 100));
   const quote = getQuoteForIndex(quoteOffset);
 
+  const modePills = PRAYER_STATUS_ORDER.map((stKey) => {
+    const st = PRAYER_STATUSES[stKey];
+    const isAct = activeStamp === stKey;
+    return `
+      <button class="mode-pill ${isAct ? 'active' : ''}" data-action="set-stamp" data-stamp="${stKey}"
+        style="--mode-color:${st.color};--mode-bg:${st.bg};" type="button">
+        <span class="mode-dot" style="background:${st.cellBg};"></span>
+        <span>${st.label}</span>
+      </button>
+    `;
+  }).join('') + `
+    <button class="mode-pill ${activeStamp === 'clear' ? 'active' : ''}" data-action="set-stamp" data-stamp="clear"
+      style="--mode-color:var(--text-muted);--mode-bg:var(--bg-subtle);" type="button">
+      <span>↺ Temizle</span>
+    </button>
+  `;
+
   const dailyChips = activePrayers
     .map((p) => {
-      const st = todayDaily[p.key] || null;
-      const cls = st === 'done' ? 'status-done' : st === 'missed' ? 'status-missed' : '';
-      const stateLabel = st === 'done' ? 'Kılındı ✓' : st === 'missed' ? 'Kaza (+1)' : 'Bekliyor';
+      const stKey = dayDaily[p.key] || null;
+      const st = stKey ? PRAYER_STATUSES[stKey] : null;
+      const inlineStyle = st
+        ? `background:${st.bg};border-color:${st.color};color:${st.color};`
+        : '';
+      const stateLabel = st ? st.short : 'Bekliyor';
       return `
-        <button class="daily-chip ${cls}" data-action="cycle-daily" data-date="${today}" data-key="${p.key}" type="button">
+        <button class="daily-chip" style="${inlineStyle}" data-action="stamp-prayer" data-date="${viewDate}" data-key="${p.key}" type="button">
           <span class="daily-chip-icon">${p.icon}</span>
           <span class="daily-chip-name">${p.label}</span>
           <span class="daily-chip-state">${stateLabel}</span>
@@ -149,12 +176,31 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
     <section class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Bugünün Vakitleri</h2>
-          <p class="card-subtitle">${summary.todayDoneCount} / ${summary.activeCount} vakit kılındı • Dokun: Kılındı → Kaza → Sıfırla</p>
+          <h2 class="card-title">${viewDate === today ? 'Bugünün Vakitleri' : formatDateTR(viewDate)}</h2>
+          <p class="card-subtitle">${dayDoneCount} / ${summary.activeCount} vakit kılındı</p>
+        </div>
+        <div class="date-nav-pill" aria-label="Gün değiştir">
+          <button class="date-nav-btn" data-action="dash-date-prev" title="Önceki gün" type="button">‹</button>
+          <button class="date-nav-label" data-action="dash-date-today" title="Bugüne dön" type="button">${formatShortDateTR(viewDate)}</button>
+          <button class="date-nav-btn" data-action="dash-date-next" title="Sonraki gün" type="button">›</button>
         </div>
       </div>
+
+      <div class="quick-mode-bar" aria-label="İşaretleme modu">
+        ${modePills}
+      </div>
+
       <div class="daily-grid">
         ${dailyChips}
+      </div>
+
+      <div class="btn-row" style="margin-top:11px;">
+        <button class="btn btn-soft btn-sm" data-action="stamp-full-day" data-date="${viewDate}" type="button">
+          ✓ Tüm Günü İşaretle
+        </button>
+        <button class="btn btn-subtle btn-sm" data-action="open-matrix-view" type="button">
+          📋 Namaz Çizelgesi →
+        </button>
       </div>
     </section>
 
@@ -210,14 +256,14 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
   `;
 }
 
-// 2. NAMAZ EKRANI (Kaza Borçları | Günlük Takvim | Vakitler)
-export function renderNamaz(state, summary, { namazSubTab, prayerCalYear, prayerCalMonth, selectedPrayerDate }) {
+// 2. NAMAZ EKRANI (Çizelge | Kaza Borçları | Vakitler)
+export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
 
   const subTabs = `
     <div class="segmented">
+      <button class="seg-btn ${namazSubTab === 'matrix' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="matrix" type="button">Çizelge</button>
       <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza Borçları</button>
-      <button class="seg-btn ${namazSubTab === 'calendar' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="calendar" type="button">Günlük Takvim</button>
       <button class="seg-btn ${namazSubTab === 'vakitler' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="vakitler" type="button">Vakitler</button>
     </div>
   `;
@@ -261,77 +307,107 @@ export function renderNamaz(state, summary, { namazSubTab, prayerCalYear, prayer
     `;
   }
 
-  if (namazSubTab === 'calendar') {
-    const firstDay = new Date(prayerCalYear, prayerCalMonth, 1);
-    const daysInMonth = new Date(prayerCalYear, prayerCalMonth + 1, 0).getDate();
-    const startOffset = (firstDay.getDay() + 6) % 7;
+  if (namazSubTab === 'matrix') {
     const todayStr = getTodayStr();
-    const selDate = selectedPrayerDate || todayStr;
-    const selDaily = state.prayers.daily[selDate] || {};
+    const endIso = matrixEndDate || todayStr;
+    const sc = summary.statusCounts || {};
 
-    let cells = DAYS_SHORT_TR.map((d) => `<div class="cal-dow">${d}</div>`).join('');
-    for (let i = 0; i < startOffset; i++) {
-      cells += `<div class="cal-cell empty"></div>`;
-    }
-    for (let day = 1; day <= daysInMonth; day++) {
-      const iso = formatDateISO(new Date(prayerCalYear, prayerCalMonth, day));
-      const dayObj = state.prayers.daily[iso] || {};
-      const doneCnt = activePrayers.filter((p) => dayObj[p.key] === 'done').length;
-      const missedCnt = activePrayers.filter((p) => dayObj[p.key] === 'missed').length;
-      let dotColor = '';
-      if (missedCnt > 0) dotColor = '#DC2626';
-      else if (doneCnt === activePrayers.length) dotColor = '#059669';
-      else if (doneCnt > 0) dotColor = '#F59E0B';
-
-      cells += `
-        <button class="cal-cell ${iso === todayStr ? 'today' : ''} ${iso === selDate ? 'selected' : ''}" data-action="select-prayer-date" data-date="${iso}" type="button">
-          <span>${day}</span>
-          ${dotColor ? `<span class="cal-dots"><span class="cal-dot" style="background:${iso === selDate ? '#FFFFFF' : dotColor}"></span></span>` : ''}
+    const legendCards = PRAYER_STATUS_ORDER.map((stKey) => {
+      const st = PRAYER_STATUSES[stKey];
+      const isAct = activeStamp === stKey;
+      return `
+        <button class="legend-item ${isAct ? 'active' : ''}" data-action="set-stamp" data-stamp="${stKey}"
+          style="--mode-color:${st.color};--mode-bg:${st.bg};" type="button">
+          <span class="legend-left">
+            <span class="legend-swatch" style="background:${st.cellBg};color:${st.cellText};">${st.symbol}</span>
+            <span class="legend-name">${st.label}</span>
+          </span>
+          <span class="legend-count" style="color:${st.color};">${formatNumber(sc[stKey] || 0)}</span>
         </button>
       `;
+    }).join('');
+
+    // 12 günlük satırlar (endIso dahil geriye doğru)
+    const dates = [];
+    for (let i = 11; i >= 0; i--) {
+      dates.push(shiftDateISO(endIso, -i));
     }
 
-    const selChips = activePrayers
-      .map((p) => {
-        const st = selDaily[p.key] || null;
-        const cls = st === 'done' ? 'status-done' : st === 'missed' ? 'status-missed' : '';
-        const stateLabel = st === 'done' ? 'Kılındı ✓' : st === 'missed' ? 'Kaza (+1)' : 'Bekliyor';
+    const headCols = activePrayers.map((p) => `<th>${p.short.toUpperCase()}</th>`).join('');
+    const bodyRows = dates
+      .map((iso) => {
+        const dayObj = state.prayers.daily[iso] || {};
+        const isToday = iso === todayStr;
+        const cells = activePrayers
+          .map((p) => {
+            const stKey = dayObj[p.key] || null;
+            const st = stKey ? PRAYER_STATUSES[stKey] : null;
+            const style = st
+              ? `background:${st.cellBg};color:${st.cellText};`
+              : '';
+            return `
+              <td>
+                <button class="matrix-cell" style="${style}" data-action="stamp-prayer" data-date="${iso}" data-key="${p.key}" type="button" aria-label="${formatTableDateTR(iso)} ${p.label}">
+                  ${st ? st.symbol : '·'}
+                </button>
+              </td>
+            `;
+          })
+          .join('');
         return `
-          <button class="daily-chip ${cls}" data-action="cycle-daily" data-date="${selDate}" data-key="${p.key}" type="button">
-            <span class="daily-chip-icon">${p.icon}</span>
-            <span class="daily-chip-name">${p.label}</span>
-            <span class="daily-chip-state">${stateLabel}</span>
-          </button>
+          <tr class="${isToday ? 'is-today' : ''}">
+            <td>
+              <button class="matrix-date-btn" data-action="stamp-full-day" data-date="${iso}" title="Tüm günü işaretle" type="button">
+                ${formatTableDateTR(iso)}
+              </button>
+            </td>
+            ${cells}
+          </tr>
         `;
       })
       .join('');
 
     return `
       ${subTabs}
-      <section class="card">
-        <div class="calendar-header">
-          <button class="icon-btn-sm" data-action="pcal-prev" aria-label="Önceki Ay" type="button">‹</button>
-          <strong style="font-size:0.95rem;">${MONTHS_TR[prayerCalMonth]} ${prayerCalYear}</strong>
-          <button class="icon-btn-sm" data-action="pcal-next" aria-label="Sonraki Ay" type="button">›</button>
-        </div>
-        <div class="calendar-grid">
-          ${cells}
-        </div>
-        <p class="form-hint" style="margin:10px 0 0;text-align:center;">
-          🟢 Tam kılındı &nbsp;•&nbsp; 🟡 Kısmi &nbsp;•&nbsp; 🔴 Kazaya kalan var
-        </p>
-      </section>
-
-      <section class="card">
-        <div class="card-header">
+      <section class="card" style="padding:14px;">
+        <div class="card-header" style="margin-bottom:10px;">
           <div>
-            <h2 class="card-title">${formatDateTR(selDate)} Vakitleri</h2>
-            <p class="card-subtitle">Geçmiş bir günü düzenlemek için vakitlere dokunun</p>
+            <h2 class="card-title">Namaz Çizelgesi</h2>
+            <p class="card-subtitle">Aşağıdan bir durum seçin ve hücrelere dokunun</p>
           </div>
+          <button class="btn ${activeStamp === 'clear' ? 'btn-primary' : 'btn-subtle'} btn-sm" data-action="set-stamp" data-stamp="clear" type="button">
+            ↺ Silgi
+          </button>
         </div>
-        <div class="daily-grid">
-          ${selChips}
+
+        <div class="legend-grid">
+          ${legendCards}
         </div>
+
+        <div class="matrix-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>TARİH</th>
+                ${headCols}
+              </tr>
+            </thead>
+            <tbody>
+              ${bodyRows}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="matrix-toolbar">
+          <button class="btn btn-subtle btn-sm" data-action="matrix-prev" type="button">← Önceki</button>
+          <button class="btn btn-soft btn-sm" data-action="matrix-today" type="button">Bugün</button>
+          <input id="matrix-jump-date" class="form-input" type="date" value="${endIso}" style="width:128px;padding:6px 8px;font-size:0.76rem;" aria-label="Tarihe git" />
+          <button class="btn btn-subtle btn-sm" data-action="matrix-next" type="button">Sonraki →</button>
+        </div>
+
+        <p class="form-hint" style="margin:8px 0 0;text-align:center;">
+          İpucu: Soldaki <strong>tarihe dokunarak</strong> tüm günü tek seferde işaretleyebilirsiniz. Değişiklikler otomatik kaydedilir.
+        </p>
       </section>
     `;
   }

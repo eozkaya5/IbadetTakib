@@ -1431,3 +1431,257 @@ html, body {
   color: #09131e;
   border-color: var(--gold);
 }
+
+/* --- BUGÜNÜN VAKİTLERİ HIZLI DEĞİŞTİRİCİ & NAMAZ ÇİZELGESİ (MATRİS) --- */
+
+.date-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.date-nav-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease;
+}
+
+.date-nav-btn:active {
+  background: var(--bg-elevated);
+}
+
+.date-nav-label {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 0 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quick-mode-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+}
+
+.quick-mode-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.mode-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.mode-pill.active {
+  border-color: var(--mode-color, var(--primary));
+  background: var(--mode-bg, var(--primary-soft));
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--mode-color, var(--primary));
+}
+
+.mode-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Özet Durum Kartları (6 Durum + Canlı Sayaçlar) */
+.legend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text);
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.legend-item.active {
+  border-color: var(--mode-color, var(--gold));
+  background: var(--mode-bg, var(--gold-soft));
+}
+
+.legend-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.legend-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.legend-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.legend-count {
+  font-size: 0.84rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* Namaz Çizelgesi Matris Tablosu */
+.matrix-wrap {
+  overflow-x: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.matrix-table thead th {
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.67rem;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  padding: 9px 2px;
+  text-align: center;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .matrix-table thead th {
+  background: #173452;
+  color: #fde68a;
+}
+
+.matrix-table thead th:first-child {
+  width: 78px;
+}
+
+.matrix-table thead th:last-child {
+  border-right: none;
+}
+
+.matrix-table tbody tr {
+  border-top: 1px solid var(--border);
+}
+
+.matrix-table tbody tr.is-today {
+  background: var(--gold-soft);
+}
+
+.matrix-table tbody td {
+  padding: 3px;
+  text-align: center;
+  border-right: 1px solid var(--border);
+}
+
+.matrix-table tbody td:last-child {
+  border-right: none;
+}
+
+.matrix-date-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 7px 2px;
+  cursor: pointer;
+  border-radius: 7px;
+  font-family: inherit;
+}
+
+.matrix-date-btn:active {
+  background: var(--primary-soft);
+}
+
+.matrix-cell {
+  width: 100%;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease;
+}
+
+.matrix-cell:active {
+  transform: scale(0.9);
+}
+
+.matrix-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}

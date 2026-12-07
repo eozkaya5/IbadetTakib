@@ -3,7 +3,9 @@
 import { store } from './store.js';
 import {
   PRAYER_LIST,
+  PRAYER_STATUSES,
   getTodayStr,
+  shiftDateISO,
   getTodayHeaderTR,
   formatNumber,
   calculateKazaDays,
@@ -40,13 +42,13 @@ const TAB_TITLES = {
 const nowInit = new Date();
 const appState = {
   tab: 'dashboard',
-  namazSubTab: 'kaza', // 'kaza' | 'calendar' | 'vakitler'
+  namazSubTab: 'matrix', // 'matrix' | 'kaza' | 'vakitler'
   moreSubTab: 'stats', // 'stats' | 'holy' | 'settings'
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
-  prayerCalYear: nowInit.getFullYear(),
-  prayerCalMonth: nowInit.getMonth(),
-  selectedPrayerDate: getTodayStr(),
+  dashboardDate: getTodayStr(),
+  matrixEndDate: getTodayStr(),
+  activeStamp: 'done', // 'done' | 'kaza_done' | 'missed' | 'mosque' | 'sunnah' | 'exempt' | 'clear'
   quoteOffset: 0,
   deferredPrompt: null,
   toastTimer: null
@@ -140,15 +142,16 @@ function render() {
     case 'dashboard':
       mainEl.innerHTML = renderDashboard(state, summary, {
         showInstallBanner: canInstall,
-        quoteOffset: appState.quoteOffset
+        quoteOffset: appState.quoteOffset,
+        dashboardDate: appState.dashboardDate,
+        activeStamp: appState.activeStamp
       });
       break;
     case 'namaz':
       mainEl.innerHTML = renderNamaz(state, summary, {
         namazSubTab: appState.namazSubTab,
-        prayerCalYear: appState.prayerCalYear,
-        prayerCalMonth: appState.prayerCalMonth,
-        selectedPrayerDate: appState.selectedPrayerDate
+        matrixEndDate: appState.matrixEndDate,
+        activeStamp: appState.activeStamp
       });
       break;
     case 'oruc':
@@ -450,38 +453,73 @@ mainEl.addEventListener('click', (e) => {
       });
       break;
 
-    case 'cycle-daily': {
+    case 'set-stamp':
+      appState.activeStamp = target.dataset.stamp || 'done';
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'stamp-prayer': {
       const key = target.dataset.key;
       const dateStr = target.dataset.date || getTodayStr();
       const curr = store.state.prayers.daily[dateStr]?.[key] || null;
-      const next = curr === null ? 'done' : curr === 'done' ? 'missed' : null;
+      const desired = appState.activeStamp === 'clear' ? null : appState.activeStamp;
+      const next = curr === desired ? null : desired;
       store.setDailyPrayerStatus(dateStr, key, next);
       triggerHaptic(haptics, 10);
-      if (next === 'done') showToast('Vakit kılındı olarak işaretlendi ✓', true);
-      else if (next === 'missed') showToast('Vakit kazaya eklendi (+1 borç)', true);
+      if (next && PRAYER_STATUSES[next]) {
+        showToast(`${PRAYER_STATUSES[next].label} olarak işaretlendi`, true);
+      } else if (curr) {
+        showToast('İşaret kaldırıldı', true);
+      }
       break;
     }
 
-    case 'select-prayer-date':
-      appState.selectedPrayerDate = target.dataset.date;
+    case 'stamp-full-day': {
+      const dateStr = target.dataset.date || getTodayStr();
+      const desired = appState.activeStamp === 'clear' ? null : appState.activeStamp;
+      store.setFullDayStatus(dateStr, desired);
+      triggerHaptic(haptics, 18);
+      const lbl = desired && PRAYER_STATUSES[desired] ? PRAYER_STATUSES[desired].label : 'Temizlendi';
+      showToast(`Tüm gün: ${lbl}`, true);
+      break;
+    }
+
+    case 'dash-date-prev':
+      appState.dashboardDate = shiftDateISO(appState.dashboardDate, -1);
+      triggerHaptic(haptics, 8);
       render();
       break;
 
-    case 'pcal-prev':
-      appState.prayerCalMonth--;
-      if (appState.prayerCalMonth < 0) {
-        appState.prayerCalMonth = 11;
-        appState.prayerCalYear--;
-      }
+    case 'dash-date-next':
+      appState.dashboardDate = shiftDateISO(appState.dashboardDate, 1);
+      triggerHaptic(haptics, 8);
       render();
       break;
 
-    case 'pcal-next':
-      appState.prayerCalMonth++;
-      if (appState.prayerCalMonth > 11) {
-        appState.prayerCalMonth = 0;
-        appState.prayerCalYear++;
-      }
+    case 'dash-date-today':
+      appState.dashboardDate = getTodayStr();
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'open-matrix-view':
+      appState.namazSubTab = 'matrix';
+      setTab('namaz');
+      break;
+
+    case 'matrix-prev':
+      appState.matrixEndDate = shiftDateISO(appState.matrixEndDate, -12);
+      render();
+      break;
+
+    case 'matrix-next':
+      appState.matrixEndDate = shiftDateISO(appState.matrixEndDate, 12);
+      render();
+      break;
+
+    case 'matrix-today':
+      appState.matrixEndDate = getTodayStr();
       render();
       break;
 
@@ -640,9 +678,14 @@ mainEl.addEventListener('click', (e) => {
   }
 });
 
-// Ayar Input Değişiklikleri
+// Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'matrix-jump-date' && el.value) {
+    appState.matrixEndDate = el.value;
+    render();
+    return;
+  }
   const setting = el.dataset?.setting;
   if (!setting) return;
 

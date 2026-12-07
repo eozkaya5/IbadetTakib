@@ -1,6 +1,6 @@
 // Yerel veri deposu (localStorage), Geri Al (Undo) yığını ve JSON yedekleme
 
-import { getTodayStr, getActivePrayers, PRAYER_LIST, FAST_TYPES } from './utils.js';
+import { getTodayStr, getActivePrayers, PRAYER_LIST, PRAYER_STATUSES, FAST_TYPES } from './utils.js';
 import { DEFAULT_ZIKIR_LIST } from './islamic.js';
 
 const STORAGE_KEY = 'ibadet_takip_data_v1';
@@ -234,8 +234,8 @@ class IbadetStore {
   }
 
   /**
-   * Günlük (bugünkü) namaz durumunu değiştirir: null -> done -> missed -> null
-   * missed seçildiğinde borca otomatik +1 ekler; missed'den çıkıldığında -1 geri alır.
+   * Günlük namaz durumunu değiştirir: null | done | kaza_done | missed | mosque | sunnah | exempt
+   * missed seçildiğinde borca otomatik +1 ekler; missed'den kaza_done'a geçince borçtan -1 düşer ve kılınan kazaya +1 ekler.
    */
   setDailyPrayerStatus(dateStr, key, newStatus) {
     const date = dateStr || getTodayStr();
@@ -246,26 +246,71 @@ class IbadetStore {
     if (prevStatus === newStatus) return;
 
     const prayerInfo = PRAYER_LIST.find((p) => p.key === key);
-    this._pushUndo(`Günlük ${prayerInfo?.label || key}`);
+    this._pushUndo(`${prayerInfo?.label || key} (${date})`);
 
-    // Önceki durum missed idiyse eklenen borcu geri çek
+    // Önceki durumun kaza borcu etkisini geri al
     if (prevStatus === 'missed') {
       this.state.prayers.debt[key] = Math.max(0, (this.state.prayers.debt[key] || 0) - 1);
+    } else if (prevStatus === 'kaza_done') {
+      this.state.prayers.completedKaza[key] = Math.max(0, (this.state.prayers.completedKaza[key] || 0) - 1);
     }
 
-    if (newStatus === null) {
+    if (!newStatus) {
       delete this.state.prayers.daily[date][key];
     } else {
       this.state.prayers.daily[date][key] = newStatus;
     }
 
+    // Yeni durumun etkisini uygula
     if (newStatus === 'missed') {
       this.state.prayers.debt[key] = (this.state.prayers.debt[key] || 0) + 1;
-      this._addLog('namaz', 'Vakit Kazaya Kaldı', `${prayerInfo?.label || key} (${date}) borca eklendi`, 1);
-    } else if (newStatus === 'done') {
-      this._addLog('namaz', 'Vakit Kılındı', `${prayerInfo?.label || key} (${date}) kılındı`, 0);
+      this._addLog('namaz', 'Kaza Gereken', `${prayerInfo?.label || key} (${date}) borca eklendi`, 1);
+    } else if (newStatus === 'kaza_done') {
+      this.state.prayers.completedKaza[key] = (this.state.prayers.completedKaza[key] || 0) + 1;
+      this._addLog('namaz', 'Kazası Kılındı', `${prayerInfo?.label || key} (${date})`, -1);
+    } else if (newStatus && PRAYER_STATUSES[newStatus]) {
+      this._addLog('namaz', PRAYER_STATUSES[newStatus].label, `${prayerInfo?.label || key} (${date})`, 0);
     }
 
+    this._notify();
+  }
+
+  /**
+   * Belirli bir günün tüm aktif vakitlerini tek seferde aynı duruma ayarlar.
+   */
+  setFullDayStatus(dateStr, newStatus) {
+    const date = dateStr || getTodayStr();
+    const active = getActivePrayers(this.state.settings.includeVitir);
+    if (!this.state.prayers.daily[date]) {
+      this.state.prayers.daily[date] = {};
+    }
+    this._pushUndo(`Tüm gün (${date})`);
+
+    for (const p of active) {
+      const prevStatus = this.state.prayers.daily[date][p.key] || null;
+      if (prevStatus === newStatus) continue;
+
+      if (prevStatus === 'missed') {
+        this.state.prayers.debt[p.key] = Math.max(0, (this.state.prayers.debt[p.key] || 0) - 1);
+      } else if (prevStatus === 'kaza_done') {
+        this.state.prayers.completedKaza[p.key] = Math.max(0, (this.state.prayers.completedKaza[p.key] || 0) - 1);
+      }
+
+      if (!newStatus) {
+        delete this.state.prayers.daily[date][p.key];
+      } else {
+        this.state.prayers.daily[date][p.key] = newStatus;
+      }
+
+      if (newStatus === 'missed') {
+        this.state.prayers.debt[p.key] = (this.state.prayers.debt[p.key] || 0) + 1;
+      } else if (newStatus === 'kaza_done') {
+        this.state.prayers.completedKaza[p.key] = (this.state.prayers.completedKaza[p.key] || 0) + 1;
+      }
+    }
+
+    const lbl = newStatus ? (PRAYER_STATUSES[newStatus]?.label || newStatus) : 'Temizlendi';
+    this._addLog('namaz', `Tam Gün: ${lbl}`, `${date} (${active.length} vakit)`, 0);
     this._notify();
   }
 
@@ -482,7 +527,17 @@ class IbadetStore {
 
     const today = getTodayStr();
     const todayDaily = this.state.prayers.daily[today] || {};
-    const todayDoneCount = active.filter((p) => todayDaily[p.key] === 'done').length;
+    const todayDoneCount = active.filter((p) => PRAYER_STATUSES[todayDaily[p.key]]?.countsAsDone).length;
+
+    const statusCounts = { done: 0, kaza_done: 0, missed: 0, mosque: 0, sunnah: 0, exempt: 0 };
+    let totalDailyPrayersDone = 0;
+    for (const dayObj of Object.values(this.state.prayers.daily)) {
+      if (!dayObj) continue;
+      for (const val of Object.values(dayObj)) {
+        if (statusCounts[val] !== undefined) statusCounts[val]++;
+        if (PRAYER_STATUSES[val]?.countsAsDone) totalDailyPrayersDone++;
+      }
+    }
 
     const totalFastDebt = this.state.fasts.debt;
     const totalFastKazaDone = this.state.fasts.completedKaza;
@@ -502,15 +557,6 @@ class IbadetStore {
       .filter((l) => l.category === 'namaz' && l.delta < 0 && l.timestamp.startsWith(today))
       .reduce((acc, l) => acc + Math.abs(l.delta), 0);
 
-    // Tüm zamanlarda günlük kılınan farz/vacip namaz sayısı
-    let totalDailyPrayersDone = 0;
-    for (const dayObj of Object.values(this.state.prayers.daily)) {
-      if (!dayObj) continue;
-      for (const val of Object.values(dayObj)) {
-        if (val === 'done') totalDailyPrayersDone++;
-      }
-    }
-
     return {
       activeCount: active.length,
       totalPrayerDebt,
@@ -520,6 +566,7 @@ class IbadetStore {
       todayDoneCount,
       todayKazaCount,
       totalDailyPrayersDone,
+      statusCounts,
       totalFastDebt,
       totalFastKazaDone,
       fastProgressPct,

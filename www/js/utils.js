@@ -1,13 +1,106 @@
 // Yardımcı fonksiyonlar: Tarih, Kaza Hesaplama, Tahmini Bitiş, Haptik
 
 export const PRAYER_LIST = [
-  { key: 'sabah', label: 'Sabah', rekat: '2 Rekat Farz', icon: '🌅', color: '#0EA5E9' },
-  { key: 'ogle', label: 'Öğle', rekat: '4 Rekat Farz', icon: '☀️', color: '#F59E0B' },
-  { key: 'ikindi', label: 'İkindi', rekat: '4 Rekat Farz', icon: '🌤️', color: '#EA580C' },
-  { key: 'aksam', label: 'Akşam', rekat: '3 Rekat Farz', icon: '🌇', color: '#E11D48' },
-  { key: 'yatsi', label: 'Yatsı', rekat: '4 Rekat Farz', icon: '🌙', color: '#6366F1' },
-  { key: 'vitir', label: 'Vitir', rekat: '3 Rekat Vacip', icon: '✨', color: '#8B5CF6' }
+  { key: 'sabah', label: 'Sabah', short: 'Sabah', rekat: '2 Rekat Farz', icon: '🌅', color: '#0EA5E9' },
+  { key: 'ogle', label: 'Öğle', short: 'Öğle', rekat: '4 Rekat Farz', icon: '☀️', color: '#F59E0B' },
+  { key: 'ikindi', label: 'İkindi', short: 'İkindi', rekat: '4 Rekat Farz', icon: '🌤️', color: '#EA580C' },
+  { key: 'aksam', label: 'Akşam', short: 'Akşam', rekat: '3 Rekat Farz', icon: '🌇', color: '#E11D48' },
+  { key: 'yatsi', label: 'Yatsı', short: 'Yatsı', rekat: '4 Rekat Farz', icon: '🌙', color: '#6366F1' },
+  { key: 'vitir', label: 'Vitir', short: 'Vitir', rekat: '3 Rekat Vacip', icon: '✨', color: '#8B5CF6' }
 ];
+
+// 6 Zengin Namaz Durumu (Kılındı, Kazası Kılındı, Kaza Gereken, Özel Gün, Camide, Sünnet+Farz)
+export const PRAYER_STATUSES = {
+  done: {
+    key: 'done',
+    label: 'Kılındı',
+    short: 'Kılındı ✓',
+    symbol: '✓',
+    color: '#10B981',
+    bg: 'rgba(16, 185, 129, 0.16)',
+    cellBg: '#10B981',
+    cellText: '#FFFFFF',
+    countsAsDone: true
+  },
+  sunnah: {
+    key: 'sunnah',
+    label: 'Sünnet & Farz',
+    short: 'Sünnet+Farz',
+    symbol: '✓✓',
+    color: '#34D399',
+    bg: 'rgba(52, 211, 153, 0.16)',
+    cellBg: '#059669',
+    cellText: '#FFFFFF',
+    countsAsDone: true
+  },
+  mosque: {
+    key: 'mosque',
+    label: 'Camide / Cemaat',
+    short: 'Camide 🕌',
+    symbol: '🕌',
+    color: '#0EA5E9',
+    bg: 'rgba(14, 165, 233, 0.16)',
+    cellBg: '#0284C7',
+    cellText: '#FFFFFF',
+    countsAsDone: true
+  },
+  kaza_done: {
+    key: 'kaza_done',
+    label: 'Kazası Kılındı',
+    short: 'Kazası Kılındı',
+    symbol: '✓',
+    color: '#F59E0B',
+    bg: 'rgba(245, 158, 11, 0.18)',
+    cellBg: '#F59E0B',
+    cellText: '#09131E',
+    countsAsDone: true
+  },
+  missed: {
+    key: 'missed',
+    label: 'Kaza Gereken',
+    short: 'Kaza ✕',
+    symbol: '✕',
+    color: '#EF4444',
+    bg: 'rgba(239, 68, 68, 0.16)',
+    cellBg: '#DC2626',
+    cellText: '#FFFFFF',
+    countsAsDone: false
+  },
+  exempt: {
+    key: 'exempt',
+    label: 'Muaf / Özel Gün',
+    short: 'Özel Gün',
+    symbol: '✦',
+    color: '#8B5CF6',
+    bg: 'rgba(139, 92, 246, 0.16)',
+    cellBg: '#7C3AED',
+    cellText: '#FFFFFF',
+    countsAsDone: false
+  }
+};
+
+export const PRAYER_STATUS_ORDER = ['done', 'kaza_done', 'missed', 'mosque', 'sunnah', 'exempt'];
+
+export function shiftDateISO(isoStr, deltaDays) {
+  const [y, m, d] = (isoStr || getTodayStr()).split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatDateISO(dt);
+}
+
+export function formatShortDateTR(isoStr) {
+  if (!isoStr) return '';
+  if (isoStr === getTodayStr()) return 'Bugün';
+  if (isoStr === shiftDateISO(getTodayStr(), -1)) return 'Dün';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return `${d} ${MONTHS_TR[m - 1].slice(0, 3)}`;
+}
+
+export function formatTableDateTR(isoStr) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  return `${String(d).padStart(2, '0')}.${String(m).padStart(2, '0')}.${y}`;
+}
 
 export const FAST_TYPES = {
   kaza: { label: 'Kaza Orucu', short: 'Kaza', color: '#10B981', badgeBg: 'rgba(16, 185, 129, 0.14)' },
