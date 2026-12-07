@@ -1,0 +1,178 @@
+// Yardımcı fonksiyonlar: Tarih, Kaza Hesaplama, Tahmini Bitiş, Haptik
+
+export const PRAYER_LIST = [
+  { key: 'sabah', label: 'Sabah', rekat: '2 Rekat Farz', icon: '🌅', color: '#0EA5E9' },
+  { key: 'ogle', label: 'Öğle', rekat: '4 Rekat Farz', icon: '☀️', color: '#F59E0B' },
+  { key: 'ikindi', label: 'İkindi', rekat: '4 Rekat Farz', icon: '🌤️', color: '#EA580C' },
+  { key: 'aksam', label: 'Akşam', rekat: '3 Rekat Farz', icon: '🌇', color: '#E11D48' },
+  { key: 'yatsi', label: 'Yatsı', rekat: '4 Rekat Farz', icon: '🌙', color: '#6366F1' },
+  { key: 'vitir', label: 'Vitir', rekat: '3 Rekat Vacip', icon: '✨', color: '#8B5CF6' }
+];
+
+export const FAST_TYPES = {
+  kaza: { label: 'Kaza Orucu', short: 'Kaza', color: '#10B981', badgeBg: 'rgba(16, 185, 129, 0.14)' },
+  ramazan: { label: 'Ramazan Orucu', short: 'Ramazan', color: '#059669', badgeBg: 'rgba(5, 150, 105, 0.14)' },
+  nafile: { label: 'Nafile Oruç', short: 'Nafile', color: '#3B82F6', badgeBg: 'rgba(59, 130, 246, 0.14)' },
+  adak: { label: 'Adak Orucu', short: 'Adak', color: '#D97706', badgeBg: 'rgba(217, 119, 6, 0.14)' },
+  kefaret: { label: 'Kefaret Orucu', short: 'Kefaret', color: '#DC2626', badgeBg: 'rgba(220, 38, 38, 0.14)' }
+};
+
+export const MONTHS_TR = [
+  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
+];
+
+export const DAYS_SHORT_TR = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+
+export function getTodayStr() {
+  const now = new Date();
+  return formatDateISO(now);
+}
+
+export function formatDateISO(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatDateTR(isoStr) {
+  if (!isoStr) return '';
+  const [y, m, d] = isoStr.split('-').map(Number);
+  if (!y || !m || !d) return isoStr;
+  return `${d} ${MONTHS_TR[m - 1]} ${y}`;
+}
+
+export function formatDateTimeTR(isoTimestamp) {
+  const d = new Date(isoTimestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.getDate();
+  const month = MONTHS_TR[d.getMonth()];
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${day} ${month}, ${hh}:${mm}`;
+}
+
+export function getTodayHeaderTR() {
+  const d = new Date();
+  const days = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+  return `${d.getDate()} ${MONTHS_TR[d.getMonth()]} ${d.getFullYear()}, ${days[d.getDay()]}`;
+}
+
+export function formatNumber(num) {
+  return new Intl.NumberFormat('tr-TR').format(Math.max(0, Math.round(num || 0)));
+}
+
+export function getActivePrayers(includeVitir) {
+  return includeVitir ? PRAYER_LIST : PRAYER_LIST.filter((p) => p.key !== 'vitir');
+}
+
+/**
+ * Yıl, ay, gün ve opsiyonel aylık muafiyet gününe göre toplam namaz günü hesaplar.
+ */
+export function calculateKazaDays({ years = 0, months = 0, days = 0, exemptDaysPerMonth = 0 }) {
+  const totalMonths = (Number(years) || 0) * 12 + (Number(months) || 0);
+  const rawDays = Math.round((Number(years) || 0) * 365.25 + (Number(months) || 0) * 30.4375 + (Number(days) || 0));
+  const exemptTotal = Math.round(totalMonths * (Number(exemptDaysPerMonth) || 0));
+  return Math.max(0, rawDays - exemptTotal);
+}
+
+/**
+ * Doğum tarihi, buluğ yaşı ve başlangıç tarihine göre kaza günü hesaplar.
+ */
+export function calculateKazaDaysByDates({ birthDateStr, pubertyAge = 12, startDateStr, exemptDaysPerMonth = 0 }) {
+  if (!birthDateStr || !startDateStr) return 0;
+  const birth = new Date(birthDateStr);
+  const start = new Date(startDateStr);
+  if (Number.isNaN(birth.getTime()) || Number.isNaN(start.getTime())) return 0;
+
+  const pubertyDate = new Date(birth);
+  pubertyDate.setFullYear(pubertyDate.getFullYear() + Number(pubertyAge || 12));
+
+  if (start <= pubertyDate) return 0;
+  const diffMs = start.getTime() - pubertyDate.getTime();
+  const rawDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  const approxMonths = rawDays / 30.4375;
+  const exemptTotal = Math.round(approxMonths * (Number(exemptDaysPerMonth) || 0));
+  return Math.max(0, rawDays - exemptTotal);
+}
+
+/**
+ * Kalan toplam vakit borcuna ve günlük kaza hedefine göre tahmini bitiş tarihini hesaplar.
+ */
+export function estimateFinishDate(totalRemainingPrayers, dailyGoal) {
+  if (!totalRemainingPrayers || totalRemainingPrayers <= 0) {
+    return { finished: true, daysLeft: 0, text: 'Borcunuz tamamlandı!' };
+  }
+  const goal = Math.max(1, Number(dailyGoal) || 1);
+  const daysLeft = Math.ceil(totalRemainingPrayers / goal);
+  const target = new Date();
+  target.setDate(target.getDate() + daysLeft);
+  return {
+    finished: false,
+    daysLeft,
+    dateStr: formatDateTR(formatDateISO(target)),
+    text: `${formatDateTR(formatDateISO(target))} (${formatNumber(daysLeft)} gün)`
+  };
+}
+
+/**
+ * Üst üste aktif olunan gün sayısını (seri / streak) hesaplar.
+ */
+export function computeStreak(logs, dailyMap) {
+  const activeDates = new Set();
+  for (const log of logs || []) {
+    if (log.timestamp) {
+      activeDates.add(log.timestamp.slice(0, 10));
+    }
+  }
+  for (const [dateKey, dayObj] of Object.entries(dailyMap || {})) {
+    if (dayObj && Object.values(dayObj).some((v) => v === 'done')) {
+      activeDates.add(dateKey);
+    }
+  }
+  if (activeDates.size === 0) return 0;
+
+  let streak = 0;
+  const cursor = new Date();
+  // Bugün henüz giriş yoksa dünden başlatmayı dene
+  if (!activeDates.has(formatDateISO(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (activeDates.has(formatDateISO(cursor))) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+export function triggerHaptic(enabled = true, duration = 12) {
+  if (!enabled) return;
+  try {
+    if (navigator.vibrate) {
+      navigator.vibrate(duration);
+    }
+  } catch {
+    // Desteklemeyen cihazlarda sessizce geç
+  }
+}
+
+export function escapeHTML(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+}
+
+export function isStandaloneMode() {
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true
+  );
+}

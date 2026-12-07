@@ -1,0 +1,22 @@
+{
+  "name": "ibadet-takip",
+  "version": "1.0.0",
+  "description": "Namaz borçları, kılınan vakitler ve oruç takibi için Android & iOS uyumlu mobil uygulama",
+  "private": true,
+  "scripts": {
+    "preview": "npx serve www -l 5173",
+    "cap:add:android": "npx cap add android",
+    "cap:add:ios": "npx cap add ios",
+    "cap:sync": "npx cap sync",
+    "cap:open:android": "npx cap open android",
+    "cap:open:ios": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/ios": "^6.2.0"
+  }
+}
