@@ -59,7 +59,18 @@ export const GUIDE_PRAYERS = [
   }
 ];
 
-const SURAH_AUDIO_BASE = 'https://cdn.islamic.network/quran/audio-surah/128/ar.alafasy';
+export const RECITERS = [
+  { id: 'maher', name: 'Maher Al-Muaiqly (Kâbe İmamı — Akıcı)', base: 'https://server12.mp3quran.net/maher', pad: 3 },
+  { id: 'sudais', name: 'Abdurrahman Es-Sudeys (Kâbe İmamı)', base: 'https://server11.mp3quran.net/sds', pad: 3 },
+  { id: 'shuraim', name: 'Saud Al-Shuraim (Kâbe İmamı)', base: 'https://server7.mp3quran.net/shur', pad: 3 },
+  { id: 'alafasy', name: 'Mishary Rashid Alafasy (Ağır / Öğrenme)', base: 'https://cdn.islamic.network/quran/audio-surah/128/ar.alafasy', pad: 0 }
+];
+
+export function getSurahAudioUrl(surahNum, reciterId = 'maher') {
+  const rec = RECITERS.find((r) => r.id === reciterId) || RECITERS[0];
+  const numStr = rec.pad > 0 ? String(surahNum).padStart(rec.pad, '0') : String(surahNum);
+  return { url: `${rec.base}/${numStr}.mp3`, reciterName: rec.name.split(' (')[0] };
+}
 
 const TEXTS = {
   subhaneke: {
@@ -74,8 +85,7 @@ const TEXTS = {
   },
   fatiha: {
     title: 'Fâtiha Suresi',
-    audioUrl: `${SURAH_AUDIO_BASE}/1.mp3`,
-    reciter: 'Mishary Rashid Alafasy',
+    surahNum: 1,
     arabic: 'بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيمِ ۝ اَلْحَمْدُ لِلّٰهِ رَبِّ الْعَالَمِينَ ۝ اَلرَّحْمٰنِ الرَّحِيمِ ۝ مَالِكِ يَوْمِ الدِّينِ ۝ إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ ۝ اِهْدِنَا الصِّرَاطَ الْمُسْتَقِيمَ ۝ صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ',
     tr: 'Eûzü billâhi mineş-şeytânirracîm. Bismillâhirrahmânirrahîm. Elhamdü lillâhi rabbil-âlemîn. Errahmânirrahîm. Mâliki yevmiddîn. İyyâke na’büdü ve iyyâke nestaîn. İhdinas-sırâtal müstakîm. Sırâtallezîne en’amte aleyhim ğayril-mağdûbi aleyhim ve led-dâllîn. (Âmîn)',
     speakAr: 'بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ. الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ. الرَّحْمَنِ الرَّحِيمِ. مَالِكِ يَوْمِ الدِّينِ. إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ. اهْدِنَا الصِّرَاطَ الْمُسْتَقِيمَ. صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ. آمِين',
@@ -85,8 +95,7 @@ const TEXTS = {
   zamm: [
     {
       title: 'Kevser Suresi',
-      audioUrl: `${SURAH_AUDIO_BASE}/108.mp3`,
-      reciter: 'Mishary Rashid Alafasy',
+      surahNum: 108,
       arabic: 'إِنَّا أَعْطَيْنَاكَ الْكَوْثَرَ ۝ فَصَلِّ لِرَبِّكَ وَانْحَرْ ۝ إِنَّ شَانِئَكَ هُوَ الْأَبْتَرُ',
       tr: 'İnnâ a’taynâkel-kevser. Fesalli lirabbike venhar. İnne şânieke hüvel-ebter.',
       speakAr: 'بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ. إِنَّا أَعْطَيْنَاكَ الْكَوْثَرَ. فَصَلِّ لِرَبِّكَ وَانْحَرْ. إِنَّ شَانِئَكَ هُوَ الْأَبْتَرُ',
@@ -95,8 +104,7 @@ const TEXTS = {
     },
     {
       title: 'İhlâs Suresi',
-      audioUrl: `${SURAH_AUDIO_BASE}/112.mp3`,
-      reciter: 'Mishary Rashid Alafasy',
+      surahNum: 112,
       arabic: 'قُلْ هُوَ اللّٰهُ أَحَدٌ ۝ اَللّٰهُ الصَّمَدُ ۝ لَمْ يَلِدْ وَلَمْ يُولَدْ ۝ وَلَمْ يَكُنْ لَهُ كُفُوًا أَحَدٌ',
       tr: 'Kul hüvallâhü ehad. Allâhüs-samed. Lem yelid ve lem yûled. Ve lem yekün lehû küfüven ehad.',
       speakAr: 'بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ. قُلْ هُوَ اللَّهُ أَحَدٌ. اللَّهُ الصَّمَدُ. لَمْ يَلِدْ وَلَمْ يُولَدْ. وَلَمْ يَكُنْ لَهُ كُفُوًا أَحَدٌ',
@@ -105,8 +113,7 @@ const TEXTS = {
     },
     {
       title: 'Felâk Suresi',
-      audioUrl: `${SURAH_AUDIO_BASE}/113.mp3`,
-      reciter: 'Mishary Rashid Alafasy',
+      surahNum: 113,
       arabic: 'قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ ۝ مِنْ شَرِّ مَا خَلَقَ ۝ وَمِنْ شَرِّ غَاسِقٍ إِذَا وَقَبَ ۝ وَمِنْ شَرِّ النَّفَّاثَاتِ فِي الْعُقَدِ ۝ وَمِنْ شَرِّ حَاسِدٍ إِذَا حَسَدَ',
       tr: 'Kul eûzü birabbil-felak. Min şerri mâ halak. Ve min şerri ğâsikın izâ vekab. Ve min şerrin-neffâsâti fil-ukad. Ve min şerri hâsidin izâ hased.',
       speakAr: 'بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ. قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ. مِنْ شَرِّ مَا خَلَقَ. وَمِنْ شَرِّ غَاسِقٍ إِذَا وَقَبَ. وَمِنْ شَرِّ النَّفَّاثَاتِ فِي الْعُقَدِ. وَمِنْ شَرِّ حَاسِدٍ إِذَا حَسَدَ',
@@ -115,8 +122,7 @@ const TEXTS = {
     },
     {
       title: 'Nâs Suresi',
-      audioUrl: `${SURAH_AUDIO_BASE}/114.mp3`,
-      reciter: 'Mishary Rashid Alafasy',
+      surahNum: 114,
       arabic: 'قُلْ أَعُوذُ بِرَبِّ النَّاسِ ۝ مَلِكِ النَّاسِ ۝ إِلٰهِ النَّاسِ ۝ مِنْ شَرِّ الْوَسْوَاسِ الْخَنَّاسِ ۝ اَلَّذِي يُوَسْوِسُ فِي صُدُورِ النَّاسِ ۝ مِنَ الْجِنَّةِ وَالنَّاسِ',
       tr: 'Kul eûzü birabbin-nâs. Melikin-nâs. İlâhin-nâs. Min şerril-vesvâsil-hannâs. Ellezî yüvesvisü fî sudûrin-nâs. Minel-cinneti ven-nâs.',
       speakAr: 'بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ. قُلْ أَعُوذُ بِرَبِّ النَّاسِ. مَلِكِ النَّاسِ. إِلَهِ النَّاسِ. مِنْ شَرِّ الْوَسْوَاسِ الْخَنَّاسِ. الَّذِي يُوَسْوِسُ فِي صُدُورِ النَّاسِ. مِنَ الْجِنَّةِ وَالنَّاسِ',
@@ -166,7 +172,7 @@ const TEXTS = {
   }
 };
 
-export function buildPrayerSteps(option, gender = 'erkek') {
+export function buildPrayerSteps(option, gender = 'erkek', reciterId = 'maher') {
   const steps = [];
   const totalRakats = option.rakats;
   const isErkek = gender !== 'kadin';
@@ -200,23 +206,29 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       });
     }
 
+    const fatihaAudio = getSurahAudioUrl(TEXTS.fatiha.surahNum, reciterId);
     steps.push({
       rakat: r,
       totalRakats,
       posture: 'kiyam',
       badge: `${r}. Rekat • Kıraat`,
-      ...TEXTS.fatiha
+      ...TEXTS.fatiha,
+      audioUrl: fatihaAudio.url,
+      reciter: fatihaAudio.reciterName
     });
 
     const needsZamm = option.type !== 'farz' || r <= 2;
     if (needsZamm) {
       const zamm = TEXTS.zamm[(r - 1) % TEXTS.zamm.length];
+      const zammAudio = getSurahAudioUrl(zamm.surahNum, reciterId);
       steps.push({
         rakat: r,
         totalRakats,
         posture: 'kiyam',
         badge: `${r}. Rekat • Zamm-ı Sure`,
-        ...zamm
+        ...zamm,
+        audioUrl: zammAudio.url,
+        reciter: zammAudio.reciterName
       });
     }
 
@@ -526,12 +538,12 @@ class HocaVoiceEngine {
         if (idx >= playlist.length) {
           this.timer = setTimeout(() => {
             if (!this.stopped && typeof onEnd === 'function') onEnd();
-          }, 600);
+          }, 350);
           return;
         }
         const url = playlist[idx++];
         const audio = new Audio(url);
-        audio.playbackRate = Math.max(0.8, Math.min(1.15, rate));
+        audio.playbackRate = Math.max(0.85, Math.min(1.35, rate));
         this.audio = audio;
 
         let finished = false;
@@ -539,7 +551,7 @@ class HocaVoiceEngine {
           if (finished || this.stopped) return;
           finished = true;
           this.audio = null;
-          this.timer = setTimeout(playNextAudio, 300);
+          this.timer = setTimeout(playNextAudio, 180);
         };
 
         const onErr = () => {

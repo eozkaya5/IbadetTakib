@@ -22,7 +22,7 @@ import {
   isStandaloneMode
 } from './utils.js';
 import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
-import { GUIDE_PRAYERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
+import { GUIDE_PRAYERS, RECITERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
@@ -477,11 +477,20 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
           <div>
             <div class="form-label" style="margin-bottom:6px;">Okuma Hızı</div>
             <div class="segmented">
-              <button class="seg-btn ${g.rate === 0.78 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.78" type="button">Yavaş</button>
-              <button class="seg-btn ${g.rate === 0.92 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.92" type="button">Normal</button>
-              <button class="seg-btn ${g.rate === 1.1 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.1" type="button">Hızlı</button>
+              <button class="seg-btn ${g.rate === 0.9 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.9" type="button">Yavaş</button>
+              <button class="seg-btn ${g.rate === 1.05 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.05" type="button">Normal</button>
+              <button class="seg-btn ${g.rate === 1.22 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.22" type="button">Hızlı</button>
             </div>
           </div>
+        </div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" for="guide-reciter-select">İmam / Kâri Seçimi (Sure Kıraati)</label>
+          <select id="guide-reciter-select" class="form-select">
+            ${RECITERS.map(
+              (r) =>
+                `<option value="${r.id}" ${g.reciterId === r.id ? 'selected' : ''}>${escapeHTML(r.name)}</option>`
+            ).join('')}
+          </select>
         </div>
         <div class="setting-row" style="padding-top:6px;">
           <div class="setting-info">

@@ -69,7 +69,8 @@ const appState = {
   guide: {
     prayerKey: 'sabah',
     gender: 'erkek',
-    rate: 0.92,
+    reciterId: 'maher',
+    rate: 1.05,
     muted: false,
     voiceURI: 'auto',
     activeOption: null,
@@ -685,7 +686,7 @@ mainEl.addEventListener('click', (e) => {
       const opt = prayer?.options.find((o) => o.id === target.dataset.optId);
       if (!opt) return;
       appState.guide.activeOption = opt;
-      appState.guide.steps = buildPrayerSteps(opt, appState.guide.gender);
+      appState.guide.steps = buildPrayerSteps(opt, appState.guide.gender, appState.guide.reciterId);
       appState.guide.stepIndex = 0;
       triggerHaptic(haptics, 16);
       playCurrentGuideStep();
@@ -1254,6 +1255,11 @@ mainEl.addEventListener('click', (e) => {
 // Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'guide-reciter-select') {
+    appState.guide.reciterId = el.value || 'maher';
+    showToast('İmam kıraati güncellendi.');
+    return;
+  }
   if (el.id === 'guide-voice-select') {
     appState.guide.voiceURI = el.value || 'auto';
     return;
