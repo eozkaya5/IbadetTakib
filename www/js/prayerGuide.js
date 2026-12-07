@@ -148,6 +148,8 @@ const TEXTS = {
   },
   rabbena: {
     title: 'Rabbenâ Duaları',
+    audioUrl: 'https://cdn.islamic.network/quran/audio/128/ar.alafasy/208.mp3',
+    reciter: 'Mishary Rashid Alafasy',
     arabic: 'رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ ۝ رَبَّنَا اغْفِرْ لِي وَلِوَالِدَيَّ وَلِلْمُؤْمِنِينَ يَوْمَ يَقُومُ الْحِسَابُ',
     tr: 'Rabbenâ âtinâ fid-dünyâ haseneten ve fil-âhireti haseneten ve kınâ azâben-nâr. Rabbenağfir lî ve li-vâlideyye ve lil-mü’minîne yevme yekûmül-hisâb.',
     speakAr: 'رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ. رَبَّنَا اغْفِرْ لِي وَلِوَالِدَيَّ وَلِلْمُؤْمِنِينَ يَوْمَ يَقُومُ الْحِسَابُ',
@@ -389,15 +391,65 @@ export function renderPostureSVG(posture) {
 }
 
 /**
- * Gerçek İmam Kıraati (MP3) + Arapça (ar-SA) İmam Ses Motoru
+ * Gerçek İmam Kıraati (MP3) + Doğal Neural/İnsani Ses Motoru (Doğal nefes aralıklarıyla)
  */
 class HocaVoiceEngine {
   constructor() {
     this.timer = null;
     this.audio = null;
+    this.voices = [];
+    this.stopped = true;
+    this._loadVoices();
+  }
+
+  _loadVoices() {
+    if (!('speechSynthesis' in window)) return;
+    const refresh = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list && list.length > 0) this.voices = list;
+    };
+    refresh();
+    window.speechSynthesis.onvoiceschanged = refresh;
+  }
+
+  getSelectableVoices() {
+    this._loadVoices();
+    return this.voices
+      .filter((v) => v.lang && (v.lang.toLowerCase().startsWith('ar') || v.lang.toLowerCase().startsWith('tr')))
+      .sort((a, b) => this._scoreVoice(b) - this._scoreVoice(a));
+  }
+
+  _scoreVoice(v) {
+    const n = (v.name || '').toLowerCase();
+    let score = 0;
+    if (n.includes('natural') || n.includes('neural') || n.includes('online')) score += 100;
+    if (n.includes('google')) score += 85;
+    if (n.includes('enhanced') || n.includes('premium') || n.includes('siri')) score += 75;
+    if (n.includes('hamed') || n.includes('maged') || n.includes('tarik') || n.includes('ahmet') || n.includes('shakir')) score += 30;
+    if (v.lang && v.lang.toLowerCase().startsWith('ar')) score += 15;
+    return score;
+  }
+
+  _pickBestVoice(preferArabic, selectedVoiceURI = 'auto') {
+    this._loadVoices();
+    if (selectedVoiceURI && selectedVoiceURI !== 'auto') {
+      const exact = this.voices.find((v) => v.voiceURI === selectedVoiceURI);
+      if (exact) return exact;
+    }
+    const arList = this.voices
+      .filter((v) => v.lang && v.lang.toLowerCase().startsWith('ar'))
+      .sort((a, b) => this._scoreVoice(b) - this._scoreVoice(a));
+    const trList = this.voices
+      .filter((v) => v.lang && v.lang.toLowerCase().startsWith('tr'))
+      .sort((a, b) => this._scoreVoice(b) - this._scoreVoice(a));
+
+    if (preferArabic && arList.length > 0) return arList[0];
+    if (trList.length > 0) return trList[0];
+    return arList[0] || null;
   }
 
   stop() {
+    this.stopped = true;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -420,102 +472,121 @@ class HocaVoiceEngine {
     }
   }
 
-  speakStep(step, { muted = false, rate = 0.92, onEnd }) {
+  speakStep(step, { muted = false, rate = 0.92, voiceURI = 'auto', onEnd }) {
     this.stop();
+    this.stopped = false;
     const textFallback = step.speakTr || step.tr || '';
 
     if (muted) {
       const approxMs = Math.max(3000, Math.min(12000, Math.round((textFallback.length * 65) / rate)));
       this.timer = setTimeout(() => {
-        if (typeof onEnd === 'function') onEnd();
+        if (!this.stopped && typeof onEnd === 'function') onEnd();
       }, approxMs);
       return;
     }
 
-    // 1) Sureler için gerçek Arapça İmam Kıraati (Alafasy MP3)
+    // 1) Sureler ve Rabbenâ için gerçek Arapça İmam Kıraati (Mishary Rashid Alafasy MP3)
     if (step.audioUrl && navigator.onLine !== false) {
       const audio = new Audio(step.audioUrl);
-      audio.playbackRate = Math.max(0.75, Math.min(1.2, rate));
+      audio.playbackRate = Math.max(0.8, Math.min(1.15, rate));
       this.audio = audio;
 
       let finished = false;
       const done = () => {
-        if (finished) return;
+        if (finished || this.stopped) return;
         finished = true;
         this.audio = null;
-        if (typeof onEnd === 'function') onEnd();
+        this.timer = setTimeout(() => {
+          if (!this.stopped && typeof onEnd === 'function') onEnd();
+        }, 600);
       };
 
       audio.addEventListener('ended', done, { once: true });
       audio.addEventListener(
         'error',
         () => {
-          if (finished) return;
+          if (finished || this.stopped) return;
           finished = true;
           this.audio = null;
-          this._speakTTS(step, { rate, onEnd });
+          this._speakNaturalPhrases(step, { rate, voiceURI, onEnd });
         },
         { once: true }
       );
 
       audio.play().catch(() => {
-        if (finished) return;
+        if (finished || this.stopped) return;
         finished = true;
         this.audio = null;
-        this._speakTTS(step, { rate, onEnd });
+        this._speakNaturalPhrases(step, { rate, voiceURI, onEnd });
       });
       return;
     }
 
-    // 2) Dualar & Tekbirler için Arapça (ar-SA) İmam ses motoru
-    this._speakTTS(step, { rate, onEnd });
+    // 2) Dualar & Tekbirler için doğal nefes aralıklı insani ses motoru
+    this._speakNaturalPhrases(step, { rate, voiceURI, onEnd });
   }
 
-  _speakTTS(step, { rate = 0.92, onEnd }) {
+  _speakNaturalPhrases(step, { rate = 0.92, voiceURI = 'auto', onEnd }) {
     if (!('speechSynthesis' in window)) {
       this.timer = setTimeout(() => {
-        if (typeof onEnd === 'function') onEnd();
+        if (!this.stopped && typeof onEnd === 'function') onEnd();
       }, 4000);
       return;
     }
 
-    try {
-      const voices = window.speechSynthesis.getVoices();
-      const arVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
-      const trVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('tr'));
+    const preferArabic = !step.preferTurkish && Boolean(step.speakAr);
+    const chosenVoice = this._pickBestVoice(preferArabic, voiceURI);
+    const isArabicVoice = chosenVoice && chosenVoice.lang && chosenVoice.lang.toLowerCase().startsWith('ar');
+    const fullText = isArabicVoice && step.speakAr ? step.speakAr : (step.speakTr || step.tr || '');
 
-      const useArabic = !step.preferTurkish && Boolean(arVoice) && Boolean(step.speakAr);
-      const utter = new SpeechSynthesisUtterance(useArabic ? step.speakAr : (step.speakTr || step.tr));
-      utter.lang = useArabic ? arVoice.lang : 'tr-TR';
-      if (useArabic) {
-        utter.voice = arVoice;
-        utter.rate = Math.max(0.68, rate * 0.86);
-        utter.pitch = 0.82; // Daha vakur, tok imam tonu
-      } else {
-        if (trVoice) utter.voice = trVoice;
-        utter.rate = Math.max(0.72, rate * 0.9);
-        utter.pitch = 0.84;
+    // Cümle/durak bazında parçalara ayırarak doğal nefes araları ver
+    const phrases = fullText
+      .split(/[.،,•]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (phrases.length === 0) {
+      if (!this.stopped && typeof onEnd === 'function') onEnd();
+      return;
+    }
+
+    let idx = 0;
+    const speakNext = () => {
+      if (this.stopped) return;
+      if (idx >= phrases.length) {
+        this.timer = setTimeout(() => {
+          if (!this.stopped && typeof onEnd === 'function') onEnd();
+        }, 550);
+        return;
       }
 
-      let finished = false;
-      const done = () => {
-        if (finished) return;
-        finished = true;
-        if (this.timer) clearTimeout(this.timer);
-        if (typeof onEnd === 'function') onEnd();
-      };
+      const phrase = phrases[idx++];
+      try {
+        const utter = new SpeechSynthesisUtterance(phrase);
+        utter.lang = chosenVoice?.lang || (isArabicVoice ? 'ar-SA' : 'tr-TR');
+        if (chosenVoice) utter.voice = chosenVoice;
+        // Doğal insan tınısı için pitch 0.98 (robotik bozulma yapmaz)
+        utter.pitch = 0.98;
+        utter.rate = Math.max(0.76, Math.min(1.12, isArabicVoice ? rate * 0.92 : rate * 0.95));
 
-      utter.onend = done;
-      utter.onerror = done;
+        let doneCalled = false;
+        const onPhraseDone = () => {
+          if (doneCalled || this.stopped) return;
+          doneCalled = true;
+          if (this.timer) clearTimeout(this.timer);
+          this.timer = setTimeout(speakNext, 420);
+        };
 
-      const len = (utter.text || '').length;
-      this.timer = setTimeout(done, Math.max(4500, Math.round((len * 115) / rate)));
-      window.speechSynthesis.speak(utter);
-    } catch {
-      this.timer = setTimeout(() => {
-        if (typeof onEnd === 'function') onEnd();
-      }, 4000);
-    }
+        utter.onend = onPhraseDone;
+        utter.onerror = onPhraseDone;
+        this.timer = setTimeout(onPhraseDone, Math.max(3000, Math.round((phrase.length * 110) / rate)));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        this.timer = setTimeout(speakNext, 1200);
+      }
+    };
+
+    speakNext();
   }
 }
 

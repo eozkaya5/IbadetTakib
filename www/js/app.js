@@ -71,6 +71,7 @@ const appState = {
     gender: 'erkek',
     rate: 0.92,
     muted: false,
+    voiceURI: 'auto',
     activeOption: null,
     steps: [],
     stepIndex: 0,
@@ -242,6 +243,7 @@ function playCurrentGuideStep() {
   hocaVoice.speakStep(step, {
     muted: g.muted,
     rate: g.rate,
+    voiceURI: g.voiceURI,
     onEnd: () => {
       if (!g.playing) return;
       if (g.stepIndex < g.steps.length - 1) {
@@ -665,6 +667,17 @@ mainEl.addEventListener('click', (e) => {
       } else {
         render();
       }
+      break;
+
+    case 'guide-test-voice':
+      hocaVoice.speakStep(
+        {
+          speakAr: 'سُبْحَانَكَ اللَّهُمَّ وَبِحَمْدِكَ، وَتَبَارَكَ اسْمُكَ، وَتَعَالَى جَدُّكَ',
+          speakTr: 'Sübhanekellahümme ve bi hamdik. Ve tebarekesmük. Ve teala ceddük.'
+        },
+        { muted: false, rate: appState.guide.rate, voiceURI: appState.guide.voiceURI }
+      );
+      showToast('Seçili hoca sesi test ediliyor...');
       break;
 
     case 'guide-start': {
@@ -1241,6 +1254,10 @@ mainEl.addEventListener('click', (e) => {
 // Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'guide-voice-select') {
+    appState.guide.voiceURI = el.value || 'auto';
+    return;
+  }
   if (el.id === 'matrix-jump-date' && el.value) {
     appState.matrixEndDate = el.value;
     render();

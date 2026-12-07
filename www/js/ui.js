@@ -22,7 +22,7 @@ import {
   isStandaloneMode
 } from './utils.js';
 import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
-import { GUIDE_PRAYERS, renderPostureSVG } from './prayerGuide.js';
+import { GUIDE_PRAYERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
@@ -486,11 +486,27 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
         <div class="setting-row" style="padding-top:6px;">
           <div class="setting-info">
             <strong>Sesli Hoca Okuması</strong>
-            <span>Kapalıysa sadece görsel metinlerle otomatik ilerler</span>
+            <span>Surelerde gerçek İmam (Alafasy), dualarda en doğal ses seçilir</span>
           </div>
           <button class="btn ${g.muted ? 'btn-subtle' : 'btn-soft'} btn-sm" data-action="guide-toggle-mute" type="button">
             ${g.muted ? '🔇 Sessiz' : '🔊 Sesli Açık'}
           </button>
+        </div>
+        <div class="form-group" style="margin-top:10px;margin-bottom:0;">
+          <label class="form-label" for="guide-voice-select">Dua Okuma Sesi (Cihazdaki Doğal Sesler)</label>
+          <div style="display:flex;gap:8px;">
+            <select id="guide-voice-select" class="form-select" style="flex:1;">
+              <option value="auto" ${g.voiceURI === 'auto' ? 'selected' : ''}>Otomatik (En Doğal / Neural Ses)</option>
+              ${hocaVoice
+                .getSelectableVoices()
+                .map(
+                  (v) =>
+                    `<option value="${escapeHTML(v.voiceURI)}" ${g.voiceURI === v.voiceURI ? 'selected' : ''}>${escapeHTML(v.name)} (${escapeHTML(v.lang)})</option>`
+                )
+                .join('')}
+            </select>
+            <button class="btn btn-soft btn-sm" data-action="guide-test-voice" type="button">🔊 Test</button>
+          </div>
         </div>
       </section>
     `;
