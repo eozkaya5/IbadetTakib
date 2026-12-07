@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v1.8.1';
+const CACHE_NAME = 'ibadet-takip-v1.9.0';
 const ASSETS = [
   './',
   './index.html',
@@ -22,6 +22,13 @@ const ASSETS = [
   './images/postures/secde.png',
   './images/postures/kade.png',
   './images/postures/selam.png',
+  './images/postures/kadin/tekbir.png',
+  './images/postures/kadin/kiyam.png',
+  './images/postures/kadin/ruku.png',
+  './images/postures/kadin/secde.png',
+  './images/postures/kadin/kade.png',
+  './images/postures/kadin/selam.png',
+  './audio/tekbir.mp3',
   './audio/subhaneke.mp3',
   './audio/ruku.mp3',
   './audio/semiallahu.mp3',

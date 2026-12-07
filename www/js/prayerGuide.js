@@ -126,7 +126,7 @@ const TEXTS = {
   ],
   kunut: {
     title: 'Kunut Tekbiri & Duaları',
-    audioUrl: './audio/kunut.mp3',
+    audioUrls: ['./audio/tekbir.mp3', './audio/kunut.mp3'],
     reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'اَللّٰهُ اَكْبَرُ • اَللّٰهُمَّ إِنَّا نَسْتَعِينُكَ وَنَسْتَغْفِرُكَ... اَللّٰهُمَّ إِيَّاكَ نَعْبُدُ وَلَكَ نُصَلِّي...',
     tr: 'Allâhu Ekber (eller tekrar kulak/omuz hizasına kaldırılıp bağlanır). Allâhümme innâ nesteînüke ve nestağfirüke ve nestehdîk... Allâhümme iyyâke na’büdü ve leke nüsallî ve nescüdü...',
@@ -177,11 +177,12 @@ export function buildPrayerSteps(option, gender = 'erkek') {
     posture: 'tekbir',
     badge: 'Başlangıç',
     title: 'Niyet & İftitah Tekbiri',
+    audioUrl: './audio/tekbir.mp3',
+    reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'اَللّٰهُ اَكْبَرُ',
     tr: `${option.niyet} — Allâhu Ekber`,
     speakAr: 'اللَّهُ أَكْبَرُ',
     speakTr: `${option.niyet}. Allahu Ekber.`,
-    preferTurkish: true,
     desc: isErkek
       ? 'Kıbleye dönülür. Niyet edilir, eller kulak hizasına kaldırılarak "Allâhu Ekber" denir ve göbek altında bağlanır.'
       : 'Kıbleye dönülür. Niyet edilir, eller omuz hizasına kaldırılarak "Allâhu Ekber" denir ve göğüs üzerinde bağlanır.'
@@ -235,7 +236,7 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'ruku',
       badge: `${r}. Rekat • Rükû`,
       title: 'Rükû (3 Defa)',
-      audioUrl: './audio/ruku.mp3',
+      audioUrls: ['./audio/tekbir.mp3', './audio/ruku.mp3'],
       reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْعَظِيمِ (×3)',
       tr: 'Allâhu Ekber denilerek rükûya eğilinir. 3 defa: Sübhâne Rabbiye’l-Azîm.',
@@ -267,7 +268,7 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'secde',
       badge: `${r}. Rekat • 1. Secde`,
       title: '1. Secde (3 Defa)',
-      audioUrl: './audio/secde.mp3',
+      audioUrls: ['./audio/tekbir.mp3', './audio/secde.mp3'],
       reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْأَعْلٰى (×3)',
       tr: 'Allâhu Ekber denilerek secdeye varılır. 3 defa: Sübhâne Rabbiye’l-A’lâ.',
@@ -282,7 +283,7 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'kade',
       badge: `${r}. Rekat • Celse`,
       title: 'İki Secde Arası Oturuş',
-      audioUrl: './audio/celse.mp3',
+      audioUrls: ['./audio/tekbir.mp3', './audio/celse.mp3'],
       reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • رَبِّ اغْفِرْ لِي',
       tr: 'Allâhu Ekber denilerek doğrulup kısa bir süre oturulur (Rabbiğfir lî).',
@@ -297,7 +298,7 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'secde',
       badge: `${r}. Rekat • 2. Secde`,
       title: '2. Secde (3 Defa)',
-      audioUrl: './audio/secde.mp3',
+      audioUrls: ['./audio/tekbir.mp3', './audio/secde.mp3'],
       reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْأَعْلٰى (×3)',
       tr: 'Allâhu Ekber denilerek 2. secdeye varılır. 3 defa: Sübhâne Rabbiye’l-A’lâ.',
@@ -334,6 +335,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
         posture: 'kiyam',
         badge: `${r + 1}. Rekata Kalkış`,
         title: `${r + 1}. Rekata Kalkış`,
+        audioUrl: './audio/tekbir.mp3',
+        reciter: 'Gerçek Arapça İmam Kaydı',
         arabic: 'اَللّٰهُ اَكْبَرُ',
         tr: 'Allâhu Ekber denilerek 3. rekat için ayağa kalkılır.',
         speakAr: 'اللَّهُ أَكْبَرُ',
@@ -381,6 +384,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
         posture: 'kiyam',
         badge: `${r + 1}. Rekata Kalkış`,
         title: `${r + 1}. Rekata Kalkış`,
+        audioUrl: './audio/tekbir.mp3',
+        reciter: 'Gerçek Arapça İmam Kaydı',
         arabic: 'اَللّٰهُ اَكْبَرُ',
         tr: `Allâhu Ekber denilerek ${r + 1}. rekat için ayağa kalkılır.`,
         speakAr: 'اللَّهُ أَكْبَرُ',
@@ -403,9 +408,13 @@ const POSTURE_IMG_MAP = {
   selam: './images/postures/selam.png'
 };
 
-export function renderPostureSVG(posture) {
-  const src = POSTURE_IMG_MAP[posture] || POSTURE_IMG_MAP.kiyam;
-  return `<img src="${src}" alt="Namaz duruşu" class="guide-posture-img" />`;
+export function renderPostureSVG(posture, gender = 'erkek') {
+  const fileKey = posture === 'kavme' ? 'kiyam' : (POSTURE_IMG_MAP[posture] ? posture : 'kiyam');
+  const src =
+    gender === 'kadin'
+      ? `./images/postures/kadin/${fileKey}.png`
+      : `./images/postures/${fileKey}.png`;
+  return `<img src="${src}" alt="Namaz duruşu (${gender === 'kadin' ? 'Kadın' : 'Erkek'})" class="guide-posture-img" />`;
 }
 
 /**

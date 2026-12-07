@@ -377,7 +377,7 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
           </div>
 
           <div class="guide-posture-box" aria-hidden="true">
-            ${renderPostureSVG(step.posture)}
+            ${renderPostureSVG(step.posture, g.gender)}
           </div>
 
           ${step.reciter ? `<span class="badge badge-gold">🎙 İmam Kıraati: ${escapeHTML(step.reciter)}</span>` : ''}
