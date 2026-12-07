@@ -79,6 +79,65 @@ function renderVakitBanner(cityName) {
   `;
 }
 
+function renderYasinCard(state) {
+  const y = state.yasin;
+  const target = y.target || 41;
+  const checkedSet = new Set(y.checkedItems || []);
+  const doneCount = checkedSet.size;
+  const remainCount = Math.max(0, target - doneCount);
+  const eta = estimateFinishDate(remainCount, y.dailyGoal || 1);
+
+  const presets = [7, 11, 21, 41, 100]
+    .map(
+      (num) =>
+        `<button class="preset-btn ${target === num ? 'active' : ''}" data-action="set-yasin-preset" data-target="${num}" type="button">${num} Yasin</button>`
+    )
+    .join('');
+
+  const boxes = [];
+  for (let i = 1; i <= target; i++) {
+    const isDone = checkedSet.has(i);
+    boxes.push(`
+      <button class="yasin-box ${isDone ? 'checked' : ''}" data-action="toggle-yasin" data-num="${i}" type="button" aria-label="${i}. Yasin">
+        <span>${i}</span>
+        ${isDone ? '<span class="yasin-box-tick">✓</span>' : ''}
+      </button>
+    `);
+  }
+
+  return `
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Tahmini / Hedef Yasin Sayısı</h2>
+          <p class="card-subtitle">${doneCount}/${target} okundu • ${eta.finished ? '✨ Hedef tamamlandı!' : `📅 Günde ${y.dailyGoal} Yasin ile: ${escapeHTML(eta.text)}`}</p>
+        </div>
+        <button class="btn btn-subtle btn-sm" data-action="open-yasin-settings" type="button">⚙ Özel Hedef</button>
+      </div>
+
+      <div class="preset-row" style="margin-bottom:12px;">
+        ${presets}
+      </div>
+
+      <div class="btn-row" style="margin-bottom:14px;">
+        ${
+          remainCount === 0
+            ? `<button class="btn btn-gold" data-action="complete-yasin" type="button">🎉 Hedefi Tamamla &amp; Yeni Başlat</button>`
+            : `<button class="btn btn-primary" data-action="check-next-yasin" type="button">✓ +1 Yasin Okudum</button>`
+        }
+        <button class="btn btn-subtle" data-action="reset-yasin" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
+      </div>
+
+      <div class="yasin-grid">
+        ${boxes.join('')}
+      </div>
+      <p class="form-hint" style="margin:10px 0 0;text-align:center;">
+        Okuduğunuz her Yasin-i Şerif için kutulara dokunarak tikleyebilirsiniz.
+      </p>
+    </section>
+  `;
+}
+
 // 1. ÖZET (DASHBOARD)
 export function renderDashboard(state, summary, { showInstallBanner, quoteOffset, dashboardDate, activeStamp }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
@@ -207,6 +266,8 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         🕌 Hoca Eşliğinde Namaz Kıl
       </button>
     </section>
+
+    ${renderYasinCard(state)}
 
     <section class="quote-card">
       <p class="quote-text">“${escapeHTML(quote.text)}”</p>
@@ -924,25 +985,6 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
     const doneCount = checkedSet.size;
     const remainCount = Math.max(0, target - doneCount);
     const pct = Math.min(100, Math.round((doneCount / Math.max(1, target)) * 100));
-    const eta = estimateFinishDate(remainCount, y.dailyGoal || 1);
-
-    const presets = [7, 11, 21, 41, 100]
-      .map(
-        (num) =>
-          `<button class="preset-btn ${target === num ? 'active' : ''}" data-action="set-yasin-preset" data-target="${num}" type="button">${num} Yasin</button>`
-      )
-      .join('');
-
-    const boxes = [];
-    for (let i = 1; i <= target; i++) {
-      const isDone = checkedSet.has(i);
-      boxes.push(`
-        <button class="yasin-box ${isDone ? 'checked' : ''}" data-action="toggle-yasin" data-num="${i}" type="button" aria-label="${i}. Yasin">
-          <span>${i}</span>
-          ${isDone ? '<span class="yasin-box-tick">✓</span>' : ''}
-        </button>
-      `);
-    }
 
     const historyHtml =
       (y.history || []).length === 0
@@ -1002,35 +1044,7 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Tahmini / Hedef Yasin Sayısı</h2>
-            <p class="card-subtitle">${eta.finished ? '✨ Hedef tamamlandı!' : `📅 Günde ${y.dailyGoal} Yasin ile: ${escapeHTML(eta.text)}`}</p>
-          </div>
-          <button class="btn btn-subtle btn-sm" data-action="open-yasin-settings" type="button">⚙ Özel Hedef</button>
-        </div>
-
-        <div class="preset-row" style="margin-bottom:12px;">
-          ${presets}
-        </div>
-
-        <div class="btn-row" style="margin-bottom:14px;">
-          ${
-            remainCount === 0
-              ? `<button class="btn btn-gold" data-action="complete-yasin" type="button">🎉 Hedefi Tamamla &amp; Yeni Başlat</button>`
-              : `<button class="btn btn-primary" data-action="check-next-yasin" type="button">✓ +1 Yasin Okudum</button>`
-          }
-          <button class="btn btn-subtle" data-action="reset-yasin" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
-        </div>
-
-        <div class="yasin-grid">
-          ${boxes.join('')}
-        </div>
-        <p class="form-hint" style="margin:10px 0 0;text-align:center;">
-          Okuduğunuz her Yasin-i Şerif için kutulara dokunarak tikleyebilirsiniz.
-        </p>
-      </section>
+      ${renderYasinCard(state)}
       ${historyHtml}
     `;
   }
