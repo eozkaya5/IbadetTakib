@@ -15,6 +15,7 @@ import {
   isStandaloneMode
 } from './utils.js';
 import { getNextPrayerCountdown } from './prayerTimes.js';
+import { GUIDE_PRAYERS, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
 import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
@@ -54,6 +55,16 @@ const appState = {
   matrixEndDate: getTodayStr(),
   activeStamp: 'done', // 'done' | 'kaza_done' | 'missed' | 'mosque' | 'sunnah' | 'exempt' | 'clear'
   quoteOffset: 0,
+  guide: {
+    prayerKey: 'sabah',
+    gender: 'erkek',
+    rate: 0.92,
+    muted: false,
+    activeOption: null,
+    steps: [],
+    stepIndex: 0,
+    playing: false
+  },
   deferredPrompt: null,
   toastTimer: null
 };
@@ -155,7 +166,8 @@ function render() {
       mainEl.innerHTML = renderNamaz(state, summary, {
         namazSubTab: appState.namazSubTab,
         matrixEndDate: appState.matrixEndDate,
-        activeStamp: appState.activeStamp
+        activeStamp: appState.activeStamp,
+        guideState: appState.guide
       });
       break;
     case 'oruc':
@@ -190,8 +202,37 @@ setInterval(() => {
   }
 }, 1000);
 
+function stopGuideVoice() {
+  hocaVoice.stop();
+  appState.guide.playing = false;
+}
+
+function playCurrentGuideStep() {
+  const g = appState.guide;
+  if (!g.activeOption || !g.steps[g.stepIndex]) return;
+  g.playing = true;
+  render();
+  const step = g.steps[g.stepIndex];
+  hocaVoice.speak(step.speak || step.tr, {
+    muted: g.muted,
+    rate: g.rate,
+    onEnd: () => {
+      if (!g.playing) return;
+      if (g.stepIndex < g.steps.length - 1) {
+        g.stepIndex++;
+        playCurrentGuideStep();
+      } else {
+        g.playing = false;
+        triggerHaptic(store.state.settings.haptics, 30);
+        render();
+      }
+    }
+  });
+}
+
 function setTab(tab) {
   if (!TAB_TITLES[tab]) return;
+  if (tab !== 'namaz') stopGuideVoice();
   appState.tab = tab;
   window.scrollTo({ top: 0, behavior: 'instant' });
   render();
@@ -430,8 +471,109 @@ mainEl.addEventListener('click', (e) => {
       break;
 
     case 'set-namaz-subtab':
+      if (target.dataset.subtab !== 'guide') stopGuideVoice();
       appState.namazSubTab = target.dataset.subtab;
       render();
+      break;
+
+    case 'open-hoca-guide':
+      appState.namazSubTab = 'guide';
+      setTab('namaz');
+      break;
+
+    case 'guide-select-prayer':
+      appState.guide.prayerKey = target.dataset.key;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'guide-set-gender':
+      appState.guide.gender = target.dataset.val;
+      render();
+      break;
+
+    case 'guide-set-rate':
+      appState.guide.rate = Number(target.dataset.val) || 0.92;
+      render();
+      break;
+
+    case 'guide-toggle-mute':
+      appState.guide.muted = !appState.guide.muted;
+      if (appState.guide.playing) {
+        playCurrentGuideStep();
+      } else {
+        render();
+      }
+      break;
+
+    case 'guide-start': {
+      const prayer = GUIDE_PRAYERS.find((p) => p.key === appState.guide.prayerKey);
+      const opt = prayer?.options.find((o) => o.id === target.dataset.optId);
+      if (!opt) return;
+      appState.guide.activeOption = opt;
+      appState.guide.steps = buildPrayerSteps(opt, appState.guide.gender);
+      appState.guide.stepIndex = 0;
+      triggerHaptic(haptics, 16);
+      playCurrentGuideStep();
+      break;
+    }
+
+    case 'guide-toggle-play':
+      if (appState.guide.playing) {
+        stopGuideVoice();
+        render();
+      } else {
+        playCurrentGuideStep();
+      }
+      break;
+
+    case 'guide-prev':
+      if (appState.guide.stepIndex > 0) {
+        const wasPlaying = appState.guide.playing;
+        stopGuideVoice();
+        appState.guide.stepIndex--;
+        if (wasPlaying) playCurrentGuideStep();
+        else render();
+      }
+      break;
+
+    case 'guide-next':
+      if (appState.guide.stepIndex < appState.guide.steps.length - 1) {
+        const wasPlaying = appState.guide.playing;
+        stopGuideVoice();
+        appState.guide.stepIndex++;
+        if (wasPlaying) playCurrentGuideStep();
+        else render();
+      }
+      break;
+
+    case 'guide-exit':
+      stopGuideVoice();
+      appState.guide.activeOption = null;
+      appState.guide.steps = [];
+      appState.guide.stepIndex = 0;
+      render();
+      break;
+
+    case 'guide-mark-done': {
+      const pKey = target.dataset.key;
+      stopGuideVoice();
+      store.setDailyPrayerStatus(getTodayStr(), pKey, 'done');
+      triggerHaptic(haptics, 22);
+      showToast('Namaz kılındı olarak kaydedildi. Allah kabul etsin ✓', true);
+      appState.guide.activeOption = null;
+      appState.guide.steps = [];
+      render();
+      break;
+    }
+
+    case 'guide-goto-tesbihat':
+      stopGuideVoice();
+      appState.guide.activeOption = null;
+      appState.guide.steps = [];
+      store.setActiveZikir('tesbihat');
+      appState.kuranSubTab = 'zikir';
+      setTab('zikir');
       break;
 
     case 'set-more-subtab':

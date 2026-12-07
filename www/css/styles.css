@@ -1835,3 +1835,178 @@ html, body {
   border-color: var(--gold);
   color: #09131e;
 }
+
+/* --- HOCA EŞLİĞİNDE NAMAZ REHBERİ --- */
+
+.guide-prayer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.guide-vakit-btn {
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 10px 6px;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.14s ease;
+}
+
+.guide-vakit-btn.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+[data-theme="dark"] .guide-vakit-btn.active {
+  background: var(--gold-soft);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.guide-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-opt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.guide-opt-btn:active {
+  transform: scale(0.98);
+}
+
+.guide-stage {
+  background: linear-gradient(160deg, #0d1b2a 0%, #16324f 65%, #0d2b2e 100%);
+  color: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 18px 16px;
+  border: 1px solid rgba(240, 195, 94, 0.28);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.guide-stage-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guide-posture-box {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid rgba(240, 195, 94, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0;
+}
+
+.guide-step-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.guide-arabic {
+  font-size: 1.25rem;
+  line-height: 1.8;
+  color: #ffffff;
+  direction: rtl;
+  background: rgba(255, 255, 255, 0.07);
+  padding: 12px 14px;
+  border-radius: 14px;
+  width: 100%;
+}
+
+.guide-tr {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #eef3f8;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  padding: 11px 13px;
+  border-radius: 14px;
+  width: 100%;
+  margin: 0;
+}
+
+.guide-desc {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.76);
+  margin: 0;
+}
+
+.guide-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.guide-play-btn {
+  flex: 1;
+  max-width: 190px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: none;
+  background: linear-gradient(135deg, #d4a02c, #f0c35e);
+  color: #09131e;
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.guide-nav-btn {
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.guide-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

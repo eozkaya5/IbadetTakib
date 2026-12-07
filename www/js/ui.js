@@ -21,6 +21,7 @@ import {
   isStandaloneMode
 } from './utils.js';
 import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
+import { GUIDE_PRAYERS, renderPostureSVG } from './prayerGuide.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
@@ -199,9 +200,12 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
           ✓ Tüm Günü İşaretle
         </button>
         <button class="btn btn-subtle btn-sm" data-action="open-matrix-view" type="button">
-          📋 Namaz Çizelgesi →
+          📋 Çizelge
         </button>
       </div>
+      <button class="btn btn-primary btn-block" style="margin-top:8px;" data-action="open-hoca-guide" type="button">
+        🕌 Hoca Eşliğinde Namaz Kıl
+      </button>
     </section>
 
     <section class="quote-card">
@@ -274,17 +278,160 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
   `;
 }
 
-// 2. NAMAZ EKRANI (Çizelge | Kaza Borçları | Vakitler)
-export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp }) {
+// 2. NAMAZ EKRANI (Çizelge | Kaza | Vakitler | Hoca)
+export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp, guideState }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
 
   const subTabs = `
     <div class="segmented">
       <button class="seg-btn ${namazSubTab === 'matrix' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="matrix" type="button">Çizelge</button>
-      <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza Borçları</button>
+      <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza</button>
       <button class="seg-btn ${namazSubTab === 'vakitler' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="vakitler" type="button">Vakitler</button>
+      <button class="seg-btn ${namazSubTab === 'guide' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="guide" type="button">Hoca</button>
     </div>
   `;
+
+  if (namazSubTab === 'guide') {
+    const g = guideState;
+    if (g.activeOption && g.steps.length > 0) {
+      const step = g.steps[g.stepIndex] || g.steps[0];
+      const pct = Math.round(((g.stepIndex + 1) / g.steps.length) * 100);
+      const isLast = g.stepIndex === g.steps.length - 1;
+      const prayerObj = GUIDE_PRAYERS.find((p) => p.key === g.prayerKey);
+
+      return `
+        ${subTabs}
+        <section class="guide-stage">
+          <div class="guide-stage-top">
+            <span class="hero-badge" style="margin:0;">${escapeHTML(step.badge)} • ${g.stepIndex + 1}/${g.steps.length}</span>
+            <div style="display:flex;gap:6px;">
+              <button class="guide-nav-btn" style="padding:6px 10px;" data-action="guide-toggle-mute" title="Sesi aç/kapat" type="button">${g.muted ? '🔇' : '🔊'}</button>
+              <button class="guide-nav-btn" style="padding:6px 10px;" data-action="guide-exit" title="Çıkış" type="button">✕</button>
+            </div>
+          </div>
+
+          <div class="progress-bar-track" style="width:100%;background:rgba(255,255,255,0.14);">
+            <div class="progress-bar-fill gold" style="width:${pct}%"></div>
+          </div>
+
+          <div class="guide-posture-box" aria-hidden="true">
+            ${renderPostureSVG(step.posture)}
+          </div>
+
+          <h2 class="guide-step-title">${escapeHTML(step.title)}</h2>
+          <div class="guide-arabic">${escapeHTML(step.arabic)}</div>
+          <p class="guide-tr">${escapeHTML(step.tr)}</p>
+          <p class="guide-desc">${escapeHTML(step.desc)}</p>
+
+          <div class="guide-controls">
+            <button class="guide-nav-btn" data-action="guide-prev" ${g.stepIndex <= 0 ? 'disabled' : ''} type="button">‹ Önceki</button>
+            <button class="guide-play-btn" data-action="guide-toggle-play" type="button">
+              ${g.playing ? '⏸ Duraklat' : (isLast ? '↺ Tekrar Oku' : '▶ Hoca Okusun')}
+            </button>
+            <button class="guide-nav-btn" data-action="guide-next" ${isLast ? 'disabled' : ''} type="button">Sonraki ›</button>
+          </div>
+
+          ${
+            isLast
+              ? `
+            <div class="btn-row" style="width:100%;margin-top:8px;">
+              <button class="btn btn-primary" data-action="guide-mark-done" data-key="${g.prayerKey}" type="button">
+                ✓ ${escapeHTML(prayerObj?.label || 'Namaz')} Kılındı İşaretle
+              </button>
+            </div>
+            <button class="btn btn-soft btn-block" data-action="guide-goto-tesbihat" type="button">
+              📿 Namaz Tesbihatına (33×3) Geç →
+            </button>`
+              : ''
+          }
+        </section>
+      `;
+    }
+
+    // Vakit & Sünnet/Farz Seçim Ekranı
+    const selectedPrayer = GUIDE_PRAYERS.find((p) => p.key === g.prayerKey) || GUIDE_PRAYERS[0];
+    const vakitBtns = GUIDE_PRAYERS.map(
+      (p) => `
+        <button class="guide-vakit-btn ${p.key === selectedPrayer.key ? 'active' : ''}" data-action="guide-select-prayer" data-key="${p.key}" type="button">
+          <span style="font-size:1.25rem;">${p.icon}</span>
+          <span style="font-size:0.78rem;font-weight:700;">${p.label.replace(' Namazı', '')}</span>
+        </button>
+      `
+    ).join('');
+
+    const optBtns = selectedPrayer.options
+      .map(
+        (opt) => `
+        <button class="guide-opt-btn" data-action="guide-start" data-opt-id="${opt.id}" type="button">
+          <div>
+            <div>${escapeHTML(opt.label)}</div>
+            <div style="font-size:0.74rem;color:var(--text-muted);font-weight:500;margin-top:2px;">Adım adım sesli ve görsel hoca rehberliği</div>
+          </div>
+          <span class="badge badge-gold">Başla ▶</span>
+        </button>
+      `
+      )
+      .join('');
+
+    return `
+      ${subTabs}
+      <section class="hero-card" style="padding:18px;">
+        <div class="hero-badge">🕌 Sesli &amp; Görsel Rehber</div>
+        <div class="hero-metric" style="font-size:1.35rem;">Hoca Eşliğinde Namaz Kıl</div>
+        <div class="hero-sub">5 vakit + Vitir için Hanefi fıkhına uygun adım adım sesli okuma, Arapça metin, Türkçe okunuş ve duruş rehberi.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">1. Vakit Seçin</h2>
+        </div>
+        <div class="guide-prayer-grid">
+          ${vakitBtns}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">2. Kılınacak Namazı Başlatın (${escapeHTML(selectedPrayer.label)})</h2>
+        </div>
+        <div class="guide-opt-list">
+          ${optBtns}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Rehber Ayarları</h2>
+        </div>
+        <div class="form-row-2" style="margin-bottom:10px;">
+          <div>
+            <div class="form-label" style="margin-bottom:6px;">Cinsiyet (Duruş Tarifi)</div>
+            <div class="segmented">
+              <button class="seg-btn ${g.gender === 'erkek' ? 'active' : ''}" data-action="guide-set-gender" data-val="erkek" type="button">Erkek</button>
+              <button class="seg-btn ${g.gender === 'kadin' ? 'active' : ''}" data-action="guide-set-gender" data-val="kadin" type="button">Kadın</button>
+            </div>
+          </div>
+          <div>
+            <div class="form-label" style="margin-bottom:6px;">Okuma Hızı</div>
+            <div class="segmented">
+              <button class="seg-btn ${g.rate === 0.78 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.78" type="button">Yavaş</button>
+              <button class="seg-btn ${g.rate === 0.92 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.92" type="button">Normal</button>
+              <button class="seg-btn ${g.rate === 1.1 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.1" type="button">Hızlı</button>
+            </div>
+          </div>
+        </div>
+        <div class="setting-row" style="padding-top:6px;">
+          <div class="setting-info">
+            <strong>Sesli Hoca Okuması</strong>
+            <span>Kapalıysa sadece görsel metinlerle otomatik ilerler</span>
+          </div>
+          <button class="btn ${g.muted ? 'btn-subtle' : 'btn-soft'} btn-sm" data-action="guide-toggle-mute" type="button">
+            ${g.muted ? '🔇 Sessiz' : '🔊 Sesli Açık'}
+          </button>
+        </div>
+      </section>
+    `;
+  }
 
   if (namazSubTab === 'vakitler') {
     const info = getNextPrayerCountdown(new Date(), state.settings.city);
