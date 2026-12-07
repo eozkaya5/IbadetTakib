@@ -20,7 +20,7 @@ import {
   isStandaloneMode
 } from './utils.js';
 import { getNextPrayerCountdown } from './prayerTimes.js';
-import { GUIDE_PRAYERS, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
+import { GUIDE_PRAYERS, getSurahAudioUrl, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
 import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
@@ -68,10 +68,10 @@ const appState = {
   quoteOffset: 0,
   guide: {
     prayerKey: 'sabah',
-    gender: 'erkek',
-    reciterId: 'maher',
-    rate: 1.05,
-    muted: false,
+    gender: store.state.settings.guideGender || 'erkek',
+    reciterId: store.state.settings.guideReciter || 'maher',
+    rate: Number(store.state.settings.guideRate) || 1.05,
+    muted: Boolean(store.state.settings.guideMuted),
     voiceURI: 'auto',
     activeOption: null,
     steps: [],
@@ -653,33 +653,40 @@ mainEl.addEventListener('click', (e) => {
 
     case 'guide-set-gender':
       appState.guide.gender = target.dataset.val;
-      render();
+      store.updateSettings({ guideGender: appState.guide.gender });
+      triggerHaptic(haptics, 8);
+      showToast(`Namaz görselleri ve tarifi: ${appState.guide.gender === 'kadin' ? 'Kadın' : 'Erkek'}`);
       break;
 
     case 'guide-set-rate':
-      appState.guide.rate = Number(target.dataset.val) || 0.92;
-      render();
+      appState.guide.rate = Number(target.dataset.val) || 1.05;
+      store.updateSettings({ guideRate: appState.guide.rate });
+      triggerHaptic(haptics, 8);
+      showToast(`Okuma hızı güncellendi (${appState.guide.rate}×)`);
       break;
 
     case 'guide-toggle-mute':
       appState.guide.muted = !appState.guide.muted;
+      store.updateSettings({ guideMuted: appState.guide.muted });
       if (appState.guide.playing) {
         playCurrentGuideStep();
       } else {
-        render();
+        showToast(appState.guide.muted ? 'Sesli okuma kapatıldı 🔇' : 'Sesli okuma açıldı 🔊');
       }
       break;
 
-    case 'guide-test-voice':
+    case 'guide-test-voice': {
+      const sample = getSurahAudioUrl(108, appState.guide.reciterId);
       hocaVoice.speakStep(
         {
-          speakAr: 'سُبْحَانَكَ اللَّهُمَّ وَبِحَمْدِكَ، وَتَبَارَكَ اسْمُكَ، وَتَعَالَى جَدُّكَ',
-          speakTr: 'Sübhanekellahümme ve bi hamdik. Ve tebarekesmük. Ve teala ceddük.'
+          audioUrl: sample.url,
+          speakTr: 'İnna ataynakel kevser.'
         },
-        { muted: false, rate: appState.guide.rate, voiceURI: appState.guide.voiceURI }
+        { muted: false, rate: appState.guide.rate, voiceURI: 'auto' }
       );
-      showToast('Seçili hoca sesi test ediliyor...');
+      showToast(`🔊 ${sample.reciterName} (Kevser Suresi) dinleniyor...`);
       break;
+    }
 
     case 'guide-start': {
       const prayer = GUIDE_PRAYERS.find((p) => p.key === appState.guide.prayerKey);
@@ -1257,7 +1264,8 @@ mainEl.addEventListener('change', (e) => {
   const el = e.target;
   if (el.id === 'guide-reciter-select') {
     appState.guide.reciterId = el.value || 'maher';
-    showToast('İmam kıraati güncellendi.');
+    store.updateSettings({ guideReciter: appState.guide.reciterId });
+    showToast('İmam kıraati kaydedildi ✓');
     return;
   }
   if (el.id === 'guide-voice-select') {

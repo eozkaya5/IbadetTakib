@@ -51,7 +51,11 @@ function createDefaultState() {
       dailyKazaGoal: 6,
       city: 'İstanbul',
       theme: 'system', // 'system' | 'light' | 'dark'
-      haptics: true
+      haptics: true,
+      guideGender: 'erkek',
+      guideRate: 1.05,
+      guideReciter: 'maher',
+      guideMuted: false
     }
   };
 }

@@ -466,9 +466,9 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
         <div class="card-header">
           <h2 class="card-title">Rehber Ayarları</h2>
         </div>
-        <div class="form-row-2" style="margin-bottom:10px;">
+        <div class="form-row-2" style="margin-bottom:12px;">
           <div>
-            <div class="form-label" style="margin-bottom:6px;">Cinsiyet (Duruş Tarifi)</div>
+            <div class="form-label" style="margin-bottom:6px;">Cinsiyet (Görsel &amp; Tarif)</div>
             <div class="segmented">
               <button class="seg-btn ${g.gender === 'erkek' ? 'active' : ''}" data-action="guide-set-gender" data-val="erkek" type="button">Erkek</button>
               <button class="seg-btn ${g.gender === 'kadin' ? 'active' : ''}" data-action="guide-set-gender" data-val="kadin" type="button">Kadın</button>
@@ -477,45 +477,32 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
           <div>
             <div class="form-label" style="margin-bottom:6px;">Okuma Hızı</div>
             <div class="segmented">
-              <button class="seg-btn ${g.rate === 0.9 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.9" type="button">Yavaş</button>
-              <button class="seg-btn ${g.rate === 1.05 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.05" type="button">Normal</button>
-              <button class="seg-btn ${g.rate === 1.22 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.22" type="button">Hızlı</button>
+              <button class="seg-btn ${Number(g.rate) === 0.9 ? 'active' : ''}" data-action="guide-set-rate" data-val="0.9" type="button">Yavaş</button>
+              <button class="seg-btn ${Number(g.rate) === 1.05 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.05" type="button">Normal</button>
+              <button class="seg-btn ${Number(g.rate) === 1.22 ? 'active' : ''}" data-action="guide-set-rate" data-val="1.22" type="button">Hızlı</button>
             </div>
           </div>
         </div>
-        <div class="form-group" style="margin-bottom:10px;">
-          <label class="form-label" for="guide-reciter-select">İmam / Kâri Seçimi (Sure Kıraati)</label>
-          <select id="guide-reciter-select" class="form-select">
-            ${RECITERS.map(
-              (r) =>
-                `<option value="${r.id}" ${g.reciterId === r.id ? 'selected' : ''}>${escapeHTML(r.name)}</option>`
-            ).join('')}
-          </select>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label class="form-label" for="guide-reciter-select">İmam / Kâri Seçimi (Gerçek İmam Sesi)</label>
+          <div style="display:flex;gap:8px;">
+            <select id="guide-reciter-select" class="form-select" style="flex:1;">
+              ${RECITERS.map(
+                (r) =>
+                  `<option value="${r.id}" ${g.reciterId === r.id ? 'selected' : ''}>${escapeHTML(r.name)}</option>`
+              ).join('')}
+            </select>
+            <button class="btn btn-soft btn-sm" data-action="guide-test-voice" type="button">🔊 Dinle</button>
+          </div>
         </div>
         <div class="setting-row" style="padding-top:6px;">
           <div class="setting-info">
             <strong>Sesli Hoca Okuması</strong>
-            <span>Surelerde gerçek İmam (Alafasy), dualarda en doğal ses seçilir</span>
+            <span>Tüm sureler, tekbirler ve dualar gerçek İmam sesiyle okunur</span>
           </div>
           <button class="btn ${g.muted ? 'btn-subtle' : 'btn-soft'} btn-sm" data-action="guide-toggle-mute" type="button">
             ${g.muted ? '🔇 Sessiz' : '🔊 Sesli Açık'}
           </button>
-        </div>
-        <div class="form-group" style="margin-top:10px;margin-bottom:0;">
-          <label class="form-label" for="guide-voice-select">Dua Okuma Sesi (Cihazdaki Doğal Sesler)</label>
-          <div style="display:flex;gap:8px;">
-            <select id="guide-voice-select" class="form-select" style="flex:1;">
-              <option value="auto" ${g.voiceURI === 'auto' ? 'selected' : ''}>Otomatik (En Doğal / Neural Ses)</option>
-              ${hocaVoice
-                .getSelectableVoices()
-                .map(
-                  (v) =>
-                    `<option value="${escapeHTML(v.voiceURI)}" ${g.voiceURI === v.voiceURI ? 'selected' : ''}>${escapeHTML(v.name)} (${escapeHTML(v.lang)})</option>`
-                )
-                .join('')}
-            </select>
-            <button class="btn btn-soft btn-sm" data-action="guide-test-voice" type="button">🔊 Test</button>
-          </div>
         </div>
       </section>
     `;
