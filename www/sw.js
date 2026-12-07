@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v1.8.0';
+const CACHE_NAME = 'ibadet-takip-v1.8.1';
 const ASSETS = [
   './',
   './index.html',
@@ -21,7 +21,16 @@ const ASSETS = [
   './images/postures/ruku.png',
   './images/postures/secde.png',
   './images/postures/kade.png',
-  './images/postures/selam.png'
+  './images/postures/selam.png',
+  './audio/subhaneke.mp3',
+  './audio/ruku.mp3',
+  './audio/semiallahu.mp3',
+  './audio/rabbena_hamd.mp3',
+  './audio/secde.mp3',
+  './audio/celse.mp3',
+  './audio/tahiyyat.mp3',
+  './audio/sallibarik.mp3',
+  './audio/kunut.mp3'
 ];
 
 self.addEventListener('install', (event) => {

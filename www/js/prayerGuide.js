@@ -64,6 +64,8 @@ const SURAH_AUDIO_BASE = 'https://cdn.islamic.network/quran/audio-surah/128/ar.a
 const TEXTS = {
   subhaneke: {
     title: 'Sübhaneke Duası',
+    audioUrl: './audio/subhaneke.mp3',
+    reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'سُبْحَانَكَ اللّٰهُمَّ وَبِحَمْدِكَ وَتَبَارَكَ اسْمُكَ وَتَعَالٰى جَدُّكَ وَلَا إِلٰهَ غَيْرُكَ',
     tr: 'Sübhânekellâhümme ve bi hamdik ve tebârekesmük ve teâlâ ceddük ve lâ ilâhe ğayrük.',
     speakAr: 'سُبْحَانَكَ اللَّهُمَّ وَبِحَمْدِكَ، وَتَبَارَكَ اسْمُكَ، وَتَعَالَى جَدُّكَ، وَلَا إِلَهَ غَيْرُكَ',
@@ -124,6 +126,8 @@ const TEXTS = {
   ],
   kunut: {
     title: 'Kunut Tekbiri & Duaları',
+    audioUrl: './audio/kunut.mp3',
+    reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'اَللّٰهُ اَكْبَرُ • اَللّٰهُمَّ إِنَّا نَسْتَعِينُكَ وَنَسْتَغْفِرُكَ... اَللّٰهُمَّ إِيَّاكَ نَعْبُدُ وَلَكَ نُصَلِّي...',
     tr: 'Allâhu Ekber (eller tekrar kulak/omuz hizasına kaldırılıp bağlanır). Allâhümme innâ nesteînüke ve nestağfirüke ve nestehdîk... Allâhümme iyyâke na’büdü ve leke nüsallî ve nescüdü...',
     speakAr: 'اللَّهُ أَكْبَرُ. اللَّهُمَّ إِنَّا نَسْتَعِينُكَ وَنَسْتَغْفِرُكَ وَنَسْتَهْدِيكَ وَنُؤْمِنُ بِكَ وَنَتُوبُ إِلَيْكَ وَنَتَوَكَّلُ عَلَيْكَ. اللَّهُمَّ إِيَّاكَ نَعْبُدُ وَلَكَ نُصَلِّي وَنَسْجُدُ وَإِلَيْكَ نَسْعَى وَنَحْفِدُ',
@@ -132,6 +136,8 @@ const TEXTS = {
   },
   tahiyyat: {
     title: 'Ettehiyyâtü Duası',
+    audioUrl: './audio/tahiyyat.mp3',
+    reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'اَلتَّحِيَّاتُ لِلّٰهِ وَالصَّلَوَاتُ وَالطَّيِّبَاتُ ۝ اَلسَّلَامُ عَلَيْكَ أَيُّهَا النَّبِيُّ وَرَحْمَةُ اللّٰهِ وَبَرَكَاتُهُ ۝ اَلسَّلَامُ عَلَيْنَا وَعَلٰى عِبَادِ اللّٰهِ الصَّالِحِينَ ۝ أَشْهَدُ أَنْ لَا إِلٰهَ إِلَّا اللّٰهُ وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ',
     tr: 'Ettehiyyâtü lillâhi ves-salevâtü vet-tayyibât. Esselâmü aleyke eyyühen-nebiyyü ve rahmetullâhi ve berekâtüh. Esselâmü aleynâ ve alâ ibâdillâhis-sâlihîn. Eşhedü en lâ ilâhe illallâh ve eşhedü enne Muhammeden abdühû ve rasûlüh.',
     speakAr: 'التَّحِيَّاتُ لِلَّهِ وَالصَّلَوَاتُ وَالطَّيِّبَاتُ، السَّلَامُ عَلَيْكَ أَيُّهَا النَّبِيُّ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ، السَّلَامُ عَلَيْنَا وَعَلَى عِبَادِ اللَّهِ الصَّالِحِينَ، أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا اللَّهُ وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ',
@@ -140,6 +146,8 @@ const TEXTS = {
   },
   salliBarik: {
     title: 'Allâhümme Salli & Bârik',
+    audioUrl: './audio/sallibarik.mp3',
+    reciter: 'Gerçek Arapça İmam Kaydı',
     arabic: 'اَللّٰهُمَّ صَلِّ عَلٰى مُحَمَّدٍ وَعَلٰى آلِ مُحَمَّدٍ... اَللّٰهُمَّ بَارِكْ عَلٰى مُحَمَّدٍ وَعَلٰى آلِ مُحَمَّدٍ...',
     tr: 'Allâhümme salli alâ Muhammedin ve alâ âli Muhammed kemâ salleyte alâ İbrâhîme ve alâ âli İbrâhîm inneke hamîdün mecîd. Allâhümme bârik alâ Muhammedin ve alâ âli Muhammed kemâ bârekte alâ İbrâhîme ve alâ âli İbrâhîm inneke hamîdün mecîd.',
     speakAr: 'اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا صَلَّيْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ. اللَّهُمَّ بَارِكْ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا بَارَكْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ',
@@ -227,6 +235,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'ruku',
       badge: `${r}. Rekat • Rükû`,
       title: 'Rükû (3 Defa)',
+      audioUrl: './audio/ruku.mp3',
+      reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْعَظِيمِ (×3)',
       tr: 'Allâhu Ekber denilerek rükûya eğilinir. 3 defa: Sübhâne Rabbiye’l-Azîm.',
       speakAr: 'اللَّهُ أَكْبَرُ. سُبْحَانَ رَبِّيَ الْعَظِيمِ، سُبْحَانَ رَبِّيَ الْعَظِيمِ، سُبْحَانَ رَبِّيَ الْعَظِيمِ',
@@ -242,6 +252,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'kiyam',
       badge: `${r}. Rekat • Doğrulma`,
       title: 'Rükûdan Doğrulma (Kavme)',
+      audioUrls: ['./audio/semiallahu.mp3', './audio/rabbena_hamd.mp3'],
+      reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'سَمِعَ اللّٰهُ لِمَنْ حَمِدَهُ ۝ رَبَّنَا لَكَ الْحَمْدُ',
       tr: 'Semiallâhü limen hamideh. Rabbenâ lekel-hamd.',
       speakAr: 'سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ، رَبَّنَا وَلَكَ الْحَمْدُ',
@@ -255,6 +267,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'secde',
       badge: `${r}. Rekat • 1. Secde`,
       title: '1. Secde (3 Defa)',
+      audioUrl: './audio/secde.mp3',
+      reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْأَعْلٰى (×3)',
       tr: 'Allâhu Ekber denilerek secdeye varılır. 3 defa: Sübhâne Rabbiye’l-A’lâ.',
       speakAr: 'اللَّهُ أَكْبَرُ. سُبْحَانَ رَبِّيَ الْأَعْلَى، سُبْحَانَ رَبِّيَ الْأَعْلَى، سُبْحَانَ رَبِّيَ الْأَعْلَى',
@@ -268,6 +282,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'kade',
       badge: `${r}. Rekat • Celse`,
       title: 'İki Secde Arası Oturuş',
+      audioUrl: './audio/celse.mp3',
+      reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • رَبِّ اغْفِرْ لِي',
       tr: 'Allâhu Ekber denilerek doğrulup kısa bir süre oturulur (Rabbiğfir lî).',
       speakAr: 'اللَّهُ أَكْبَرُ. رَبِّ اغْفِرْ لِي',
@@ -281,6 +297,8 @@ export function buildPrayerSteps(option, gender = 'erkek') {
       posture: 'secde',
       badge: `${r}. Rekat • 2. Secde`,
       title: '2. Secde (3 Defa)',
+      audioUrl: './audio/secde.mp3',
+      reciter: 'Gerçek Arapça İmam Kaydı',
       arabic: 'اَللّٰهُ اَكْبَرُ • سُبْحَانَ رَبِّيَ الْأَعْلٰى (×3)',
       tr: 'Allâhu Ekber denilerek 2. secdeye varılır. 3 defa: Sübhâne Rabbiye’l-A’lâ.',
       speakAr: 'اللَّهُ أَكْبَرُ. سُبْحَانَ رَبِّيَ الْأَعْلَى، سُبْحَانَ رَبِّيَ الْأَعْلَى، سُبْحَانَ رَبِّيَ الْأَعْلَى',
@@ -485,40 +503,49 @@ class HocaVoiceEngine {
       return;
     }
 
-    // 1) Sureler ve Rabbenâ için gerçek Arapça İmam Kıraati (Mishary Rashid Alafasy MP3)
-    if (step.audioUrl && navigator.onLine !== false) {
-      const audio = new Audio(step.audioUrl);
-      audio.playbackRate = Math.max(0.8, Math.min(1.15, rate));
-      this.audio = audio;
+    // 1) Gerçek Arapça İmam Ses Kayıtları (Tekil veya sıralı MP3 listesi)
+    const playlist = Array.isArray(step.audioUrls)
+      ? step.audioUrls
+      : step.audioUrl
+        ? [step.audioUrl]
+        : [];
 
-      let finished = false;
-      const done = () => {
-        if (finished || this.stopped) return;
-        finished = true;
-        this.audio = null;
-        this.timer = setTimeout(() => {
-          if (!this.stopped && typeof onEnd === 'function') onEnd();
-        }, 600);
-      };
+    if (playlist.length > 0) {
+      let idx = 0;
+      const playNextAudio = () => {
+        if (this.stopped) return;
+        if (idx >= playlist.length) {
+          this.timer = setTimeout(() => {
+            if (!this.stopped && typeof onEnd === 'function') onEnd();
+          }, 600);
+          return;
+        }
+        const url = playlist[idx++];
+        const audio = new Audio(url);
+        audio.playbackRate = Math.max(0.8, Math.min(1.15, rate));
+        this.audio = audio;
 
-      audio.addEventListener('ended', done, { once: true });
-      audio.addEventListener(
-        'error',
-        () => {
+        let finished = false;
+        const nextOrDone = () => {
+          if (finished || this.stopped) return;
+          finished = true;
+          this.audio = null;
+          this.timer = setTimeout(playNextAudio, 300);
+        };
+
+        const onErr = () => {
           if (finished || this.stopped) return;
           finished = true;
           this.audio = null;
           this._speakNaturalPhrases(step, { rate, voiceURI, onEnd });
-        },
-        { once: true }
-      );
+        };
 
-      audio.play().catch(() => {
-        if (finished || this.stopped) return;
-        finished = true;
-        this.audio = null;
-        this._speakNaturalPhrases(step, { rate, voiceURI, onEnd });
-      });
+        audio.addEventListener('ended', nextOrDone, { once: true });
+        audio.addEventListener('error', onErr, { once: true });
+        audio.play().catch(onErr);
+      };
+
+      playNextAudio();
       return;
     }
 
