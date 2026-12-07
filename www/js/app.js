@@ -1070,23 +1070,106 @@ mainEl.addEventListener('click', (e) => {
       render();
       break;
 
+    case 'select-hatim-group':
+      store.setActiveHatimGroup(target.dataset.id);
+      appState.hatimFilter = 'all';
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'open-new-hatim-group':
+    case 'open-edit-hatim-group': {
+      const isEdit = action === 'open-edit-hatim-group';
+      const activeGrp = isEdit ? store.getActiveHatimGroup() : null;
+      const canDelete = store.state.hatim.groups.length > 1;
+      let chosenMode = activeGrp?.mode || 'custom';
+      const pickedSet = new Set(activeGrp?.mode === 'custom' ? activeGrp.targetJuz : []);
+
+      openModal(isEdit ? 'Hatim Grubunu Düzenle' : 'Yeni Hatim Grubu Oluştur', renderHatimSettingsModal(activeGrp, canDelete), () => {
+        const customWrap = document.getElementById('hatim-custom-juz-wrap');
+        const countBadge = document.getElementById('hatim-picked-count');
+
+        modalBodyEl.querySelectorAll('[data-hmode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            chosenMode = btn.dataset.hmode;
+            modalBodyEl.querySelectorAll('[data-hmode]').forEach((b) => b.classList.toggle('active', b === btn));
+            customWrap.classList.toggle('hidden', chosenMode !== 'custom');
+          });
+        });
+
+        modalBodyEl.querySelectorAll('[data-pick-juz]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const n = Number(btn.dataset.pickJuz);
+            if (pickedSet.has(n)) {
+              pickedSet.delete(n);
+              btn.classList.remove('checked');
+            } else {
+              pickedSet.add(n);
+              btn.classList.add('checked');
+            }
+            countBadge.textContent = `${pickedSet.size} cüz seçili`;
+          });
+        });
+
+        document.getElementById('btn-save-hatim-group').addEventListener('click', () => {
+          const name = document.getElementById('hatim-group-name').value;
+          const dailyJuzGoal = document.getElementById('hatim-daily-goal').value;
+          if (chosenMode === 'custom' && pickedSet.size === 0) {
+            showToast('Lütfen en az 1 cüz seçin veya "Tüm Cüzler" seçin.');
+            return;
+          }
+          if (isEdit && activeGrp) {
+            store.updateHatimGroup(activeGrp.id, {
+              name,
+              mode: chosenMode,
+              targetJuz: [...pickedSet],
+              dailyJuzGoal
+            });
+            showToast('Hatim grubu güncellendi ✓');
+          } else {
+            store.createHatimGroup({
+              name,
+              mode: chosenMode,
+              targetJuz: [...pickedSet],
+              dailyJuzGoal
+            });
+            showToast('Yeni hatim grubu oluşturuldu ✓');
+          }
+          closeModal();
+        });
+
+        const delBtn = document.getElementById('btn-delete-hatim-group');
+        if (delBtn && activeGrp) {
+          delBtn.addEventListener('click', () => {
+            if (window.confirm(`"${activeGrp.name}" grubu silinsin mi?`)) {
+              store.deleteHatimGroup(activeGrp.id);
+              closeModal();
+              showToast('Hatim grubu silindi.', true);
+            }
+          });
+        }
+      });
+      break;
+    }
+
     case 'toggle-juz': {
       const juz = Number(target.dataset.juz);
       const checked = store.toggleJuz(juz);
+      const grp = store.getActiveHatimGroup();
       triggerHaptic(haptics, checked ? 16 : 8);
-      if (checked) {
-        const rem = 30 - store.state.hatim.checkedJuz.length;
-        showToast(rem === 0 ? '🎉 30. Cüz tamamlandı! Allah kabul etsin!' : `${juz}. Cüz tiklendi (${rem} cüz kaldı)`, true);
+      if (checked && grp) {
+        const rem = Math.max(0, grp.targetJuz.length - grp.checkedJuz.length);
+        showToast(rem === 0 ? '🎉 Gruptaki tüm cüzler tamamlandı! Allah kabul etsin!' : `${juz}. Cüz tiklendi (${rem} cüz kaldı)`, true);
       }
       break;
     }
 
     case 'check-next-juz': {
       const next = store.checkNextJuz();
-      if (next) {
+      const grp = store.getActiveHatimGroup();
+      if (next && grp) {
         triggerHaptic(haptics, 18);
-        const rem = 30 - store.state.hatim.checkedJuz.length;
-        showToast(rem === 0 ? '🎉 Hatim tamamlandı! Allah kabul etsin!' : `${next}. Cüz tiklendi (${rem} cüz kaldı)`, true);
+        const rem = Math.max(0, grp.targetJuz.length - grp.checkedJuz.length);
+        showToast(rem === 0 ? '🎉 Gruptaki tüm cüzler tamamlandı! Allah kabul etsin!' : `${next}. Cüz tiklendi (${rem} cüz kaldı)`, true);
       }
       break;
     }
@@ -1094,27 +1177,14 @@ mainEl.addEventListener('click', (e) => {
     case 'complete-hatim':
       store.completeHatimAndRestart();
       triggerHaptic(haptics, 35);
-      showToast('🎉 Hatim kaydedildi ve yeni hatim başlatıldı!', true);
+      showToast('🎉 Hatim kaydedildi ve yeni tur başlatıldı!', true);
       break;
 
     case 'reset-hatim':
-      if (window.confirm('Mevcut hatim tikleri sıfırlansın mı?')) {
+      if (window.confirm('Bu gruptaki cüz tikleri sıfırlansın mı?')) {
         store.resetHatimProgress();
-        showToast('Hatim ilerlemesi sıfırlandı.', true);
+        showToast('Grup ilerlemesi sıfırlandı.', true);
       }
-      break;
-
-    case 'open-hatim-settings':
-      openModal('Hatim Ayarları', renderHatimSettingsModal(store.state.hatim), () => {
-        document.getElementById('btn-save-hatim-settings').addEventListener('click', () => {
-          store.updateHatimMeta({
-            title: document.getElementById('hatim-title-input').value,
-            dailyJuzGoal: document.getElementById('hatim-daily-goal').value
-          });
-          closeModal();
-          showToast('Hatim ayarları güncellendi.');
-        });
-      });
       break;
 
     case 'set-yasin-preset': {

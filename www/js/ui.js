@@ -302,23 +302,30 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
       </div>
     </section>
 
+    ${(() => {
+      const hGrp = state.hatim.groups.find((g) => g.id === state.hatim.activeGroupId) || state.hatim.groups[0];
+      const hDone = hGrp.checkedJuz.length;
+      const hTotal = hGrp.targetJuz.length;
+      const hRem = Math.max(0, hTotal - hDone);
+      return `
     <section class="card">
       <div class="card-header">
         <div>
           <h2 class="card-title">Hatim &amp; Yasin Takibi</h2>
-          <p class="card-subtitle">Hatim: <strong>${state.hatim.checkedJuz.length}/30 cüz</strong> • Yasin: <strong>${state.yasin.checkedItems.length}/${state.yasin.target}</strong></p>
+          <p class="card-subtitle">${escapeHTML(hGrp.name)}: <strong>${hDone}/${hTotal} cüz</strong> • Yasin: <strong>${state.yasin.checkedItems.length}/${state.yasin.target}</strong></p>
         </div>
         <button class="btn btn-subtle btn-sm" data-action="goto-tab" data-tab="zikir" type="button">Aç →</button>
       </div>
       <div class="btn-row">
         <button class="btn btn-primary" data-action="open-hatim-subtab" data-subtab="hatim" type="button">
-          📖 Hatim (${30 - state.hatim.checkedJuz.length} Cüz Kaldı)
+          📖 Hatim (${hRem} Cüz Kaldı)
         </button>
         <button class="btn btn-soft" data-action="open-hatim-subtab" data-subtab="yasin" type="button">
           ✨ Yasin (${Math.max(0, state.yasin.target - state.yasin.checkedItems.length)} Kaldı)
         </button>
       </div>
-    </section>
+    </section>`;
+    })()}
 
     <section class="card">
       <div class="card-header">
@@ -904,18 +911,30 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
     </div>
   `;
 
-  // --- A) HATİM (30 CÜZ) SEKME ---
+  // --- A) HATİM (ÇOKLU GRUP & CÜZ) SEKME ---
   if (kuranSubTab === 'hatim') {
     const h = state.hatim;
-    const checkedSet = new Set(h.checkedJuz || []);
-    const doneCount = checkedSet.size;
-    const remainCount = 30 - doneCount;
-    const pct = Math.round((doneCount / 30) * 100);
+    const grp = h.groups.find((g) => g.id === h.activeGroupId) || h.groups[0];
+    const targetList = grp.targetJuz || [];
+    const checkedSet = new Set(grp.checkedJuz || []);
+    const totalCount = targetList.length;
+    const doneCount = targetList.filter((n) => checkedSet.has(n)).length;
+    const remainCount = Math.max(0, totalCount - doneCount);
+    const pct = Math.round((doneCount / Math.max(1, totalCount)) * 100);
     const remainPages = remainCount * 20;
-    const eta = estimateFinishDate(remainCount, h.dailyJuzGoal || 1);
+    const eta = estimateFinishDate(remainCount, grp.dailyJuzGoal || 1);
+
+    const groupChips = h.groups
+      .map((g) => {
+        const gDone = g.checkedJuz.length;
+        const gTot = g.targetJuz.length;
+        const icon = g.mode === 'custom' ? '👥' : '📖';
+        return `<button class="zikir-chip ${g.id === grp.id ? 'active' : ''}" data-action="select-hatim-group" data-id="${g.id}" type="button">${icon} ${escapeHTML(g.name)} (${gDone}/${gTot})</button>`;
+      })
+      .join('');
 
     const juzItems = [];
-    for (let i = 1; i <= 30; i++) {
+    for (const i of targetList) {
       const isDone = checkedSet.has(i);
       if (hatimFilter === 'remaining' && isDone) continue;
       if (hatimFilter === 'done' && !isDone) continue;
@@ -939,8 +958,8 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
       <section class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Tamamlanan Hatimler</h2>
-            <p class="card-subtitle">Toplam ${formatNumber(h.completedCount)} hatim tamamlandı</p>
+            <h2 class="card-title">Tamamlanan Hatimler &amp; Gruplar</h2>
+            <p class="card-subtitle">Toplam ${formatNumber(h.completedCount)} tamamlandı</p>
           </div>
         </div>
         <div class="list-stack">
@@ -950,7 +969,7 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
               (item) => `
             <div class="list-item">
               <div class="list-item-main">
-                <div class="list-item-title">📖 ${escapeHTML(item.title)}</div>
+                <div class="list-item-title">📖 ${escapeHTML(item.title)} (${item.totalJuz || 30} Cüz)</div>
                 <div class="list-item-sub">${formatDateTimeTR(item.completedAt)}</div>
               </div>
               <span class="badge badge-green">Tamamlandı ✓</span>
@@ -963,20 +982,31 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
 
     return `
       ${subTabs}
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="zikir-chips" style="flex:1;">
+          ${groupChips}
+        </div>
+        <button class="btn btn-soft btn-sm" data-action="open-new-hatim-group" type="button" style="flex-shrink:0;">+ Grup</button>
+      </div>
+
       <section class="hero-card">
         <div class="hero-top">
           <div>
-            <div class="hero-badge">📖 ${escapeHTML(h.title)}</div>
+            <div class="hero-badge">${grp.mode === 'custom' ? '👥 Grup Hatmi' : '📖 Tam Hatim'} • ${escapeHTML(grp.name)}</div>
             <div class="hero-metric">${remainCount} <span style="font-size:0.95rem;font-weight:600;opacity:0.85;">cüz kaldı</span></div>
             <div class="hero-sub">
-              ${remainCount === 0 ? '🎉 Tebrikler! 30 Cüz tamamlandı!' : `${doneCount} / 30 cüz okundu • Kalan ≈ ${formatNumber(remainPages)} sayfa`}
+              ${
+                remainCount === 0
+                  ? '🎉 Tebrikler! Bu gruptaki tüm cüzler tamamlandı!'
+                  : `${doneCount} / ${totalCount} cüz okundu • Kalan ≈ ${formatNumber(remainPages)} sayfa`
+              }
             </div>
           </div>
           ${renderProgressRing(pct)}
         </div>
         <div class="hero-stats-row">
           <div class="hero-stat">
-            <div class="hero-stat-val">${doneCount} / 30</div>
+            <div class="hero-stat-val">${doneCount} / ${totalCount}</div>
             <div class="hero-stat-lbl">Okunan Cüz</div>
           </div>
           <div class="hero-stat">
@@ -984,8 +1014,8 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
             <div class="hero-stat-lbl">Kalan Cüz</div>
           </div>
           <div class="hero-stat">
-            <div class="hero-stat-val">${formatNumber(h.completedCount)}</div>
-            <div class="hero-stat-lbl">Biten Hatim</div>
+            <div class="hero-stat-val">${h.groups.length} Grup</div>
+            <div class="hero-stat-lbl">Aktif Grup</div>
           </div>
         </div>
       </section>
@@ -993,23 +1023,23 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
       <section class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Cüz Takip Çizelgesi</h2>
-            <p class="card-subtitle">${eta.finished ? '✨ Hatim tamamlandı!' : `📅 Günde ${h.dailyJuzGoal} cüz ile: ${escapeHTML(eta.text)}`}</p>
+            <h2 class="card-title">${escapeHTML(grp.name)}</h2>
+            <p class="card-subtitle">${eta.finished ? '✨ Tüm cüzler okundu!' : `📅 Günde ${grp.dailyJuzGoal} cüz ile: ${escapeHTML(eta.text)}`}</p>
           </div>
-          <button class="btn btn-subtle btn-sm" data-action="open-hatim-settings" type="button">⚙ Ayar</button>
+          <button class="btn btn-subtle btn-sm" data-action="open-edit-hatim-group" type="button">⚙ Düzenle</button>
         </div>
 
         <div class="btn-row" style="margin-bottom:10px;">
           ${
             remainCount === 0
-              ? `<button class="btn btn-gold" data-action="complete-hatim" type="button">🎉 Hatmi Tamamla &amp; Yeni Başlat</button>`
+              ? `<button class="btn btn-gold" data-action="complete-hatim" type="button">🎉 Tamamla &amp; Yeni Tur Başlat</button>`
               : `<button class="btn btn-primary" data-action="check-next-juz" type="button">✓ Sıradaki Cüzü Tikle</button>`
           }
           <button class="btn btn-subtle" data-action="reset-hatim" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
         </div>
 
         <div class="segmented" style="margin-bottom:12px;">
-          <button class="seg-btn ${hatimFilter === 'all' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="all" type="button">Tümü (30)</button>
+          <button class="seg-btn ${hatimFilter === 'all' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="all" type="button">Tümü (${totalCount})</button>
           <button class="seg-btn ${hatimFilter === 'remaining' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="remaining" type="button">Kalanlar (${remainCount})</button>
           <button class="seg-btn ${hatimFilter === 'done' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="done" type="button">Okunan (${doneCount})</button>
         </div>
@@ -1718,18 +1748,49 @@ export function renderBulkFastModal(defaultStamp = 'kaza') {
   `;
 }
 
-export function renderHatimSettingsModal(hatim) {
+export function renderHatimSettingsModal(group, canDelete = false) {
+  const isNew = !group;
+  const mode = group?.mode || 'custom';
+  const selectedSet = new Set(group?.mode === 'custom' ? group.targetJuz : []);
+  const pickerBoxes = Array.from({ length: 30 }, (_, idx) => {
+    const n = idx + 1;
+    const isSel = selectedSet.has(n);
+    return `<button class="yasin-box ${isSel ? 'checked' : ''}" data-pick-juz="${n}" type="button"><span>${n}</span></button>`;
+  }).join('');
+
   return `
     <div class="form-group">
-      <label class="form-label" for="hatim-title-input">Hatim Niyeti / Başlık</label>
-      <input id="hatim-title-input" class="form-input" type="text" maxlength="60" value="${escapeHTML(hatim.title)}" placeholder="Örn: Ramazan Hatmi, Aile Hatmi..." />
+      <label class="form-label" for="hatim-group-name">Grup / Hatim Adı</label>
+      <input id="hatim-group-name" class="form-input" type="text" maxlength="50" value="${escapeHTML(group?.name || '')}" placeholder="Örn: Aile Hatim Grubu, İş Arkadaşları..." />
     </div>
+
+    <div class="form-group">
+      <label class="form-label">Okuma Şekli</label>
+      <div class="segmented">
+        <button class="seg-btn ${mode === 'custom' ? 'active' : ''}" data-hmode="custom" type="button">Belirli Cüzler Seç</button>
+        <button class="seg-btn ${mode === 'all' ? 'active' : ''}" data-hmode="all" type="button">Tüm Cüzler (1–30)</button>
+      </div>
+    </div>
+
+    <div id="hatim-custom-juz-wrap" class="${mode === 'custom' ? '' : 'hidden'}" style="margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span class="form-label">Okuyacağınız Cüzleri Seçin</span>
+        <span id="hatim-picked-count" class="badge badge-gold">${selectedSet.size} cüz seçili</span>
+      </div>
+      <div class="yasin-grid">
+        ${pickerBoxes}
+      </div>
+    </div>
+
     <div class="form-group">
       <label class="form-label" for="hatim-daily-goal">Günlük Hedef (Cüz)</label>
-      <input id="hatim-daily-goal" class="form-input" type="number" min="1" max="30" value="${hatim.dailyJuzGoal || 1}" />
-      <span class="form-hint">Tahmini hatim bitiş tarihini hesaplamak için kullanılır.</span>
+      <input id="hatim-daily-goal" class="form-input" type="number" min="1" max="30" value="${group?.dailyJuzGoal || 1}" />
     </div>
-    <button id="btn-save-hatim-settings" class="btn btn-primary btn-block" type="button">Ayarları Kaydet</button>
+
+    <div class="btn-row">
+      <button id="btn-save-hatim-group" class="btn btn-primary" type="button">${isNew ? 'Grubu Oluştur' : 'Değişiklikleri Kaydet'}</button>
+      ${!isNew && canDelete ? `<button id="btn-delete-hatim-group" class="btn btn-danger-soft" type="button">🗑 Grubu Sil</button>` : ''}
+    </div>
   `;
 }
 

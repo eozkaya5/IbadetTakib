@@ -30,11 +30,19 @@ function createDefaultState() {
       customList: []
     },
     hatim: {
-      title: 'Kur’an-ı Kerim Hatmi',
-      checkedJuz: [], // [1, 2, ..., 30]
-      dailyJuzGoal: 1,
+      activeGroupId: 'personal',
+      groups: [
+        {
+          id: 'personal',
+          name: 'Kişisel Tam Hatim',
+          mode: 'all', // 'all' | 'custom'
+          targetJuz: Array.from({ length: 30 }, (_, i) => i + 1),
+          checkedJuz: [],
+          dailyJuzGoal: 1
+        }
+      ],
       completedCount: 0,
-      history: [] // { id, title, completedAt }
+      history: [] // { id, title, totalJuz, completedAt }
     },
     yasin: {
       title: '41 Yasin-i Şerif',
@@ -101,13 +109,38 @@ class IbadetStore {
         dailyTotals: data?.zikir?.dailyTotals && typeof data.zikir.dailyTotals === 'object' ? data.zikir.dailyTotals : {},
         customList: Array.isArray(data?.zikir?.customList) ? data.zikir.customList : []
       },
-      hatim: {
-        title: data?.hatim?.title || 'Kur’an-ı Kerim Hatmi',
-        checkedJuz: Array.isArray(data?.hatim?.checkedJuz) ? data.hatim.checkedJuz : [],
-        dailyJuzGoal: Math.max(1, Number(data?.hatim?.dailyJuzGoal) || 1),
-        completedCount: Math.max(0, Number(data?.hatim?.completedCount) || 0),
-        history: Array.isArray(data?.hatim?.history) ? data.hatim.history : []
-      },
+      hatim: (() => {
+        const rawH = data?.hatim || {};
+        const all30 = Array.from({ length: 30 }, (_, i) => i + 1);
+        let groups = Array.isArray(rawH.groups) && rawH.groups.length > 0
+          ? rawH.groups.map((g) => ({
+              id: g.id || `grp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              name: g.name || 'Hatim Grubu',
+              mode: g.mode === 'custom' ? 'custom' : 'all',
+              targetJuz: g.mode === 'custom' && Array.isArray(g.targetJuz) && g.targetJuz.length > 0
+                ? [...new Set(g.targetJuz.map(Number).filter((n) => n >= 1 && n <= 30))].sort((a, b) => a - b)
+                : all30,
+              checkedJuz: Array.isArray(g.checkedJuz) ? g.checkedJuz.map(Number).filter((n) => n >= 1 && n <= 30) : [],
+              dailyJuzGoal: Math.max(1, Number(g.dailyJuzGoal) || 1)
+            }))
+          : [
+              {
+                id: 'personal',
+                name: rawH.title || 'Kişisel Tam Hatim',
+                mode: 'all',
+                targetJuz: all30,
+                checkedJuz: Array.isArray(rawH.checkedJuz) ? rawH.checkedJuz : [],
+                dailyJuzGoal: Math.max(1, Number(rawH.dailyJuzGoal) || 1)
+              }
+            ];
+        const activeGroupId = groups.some((g) => g.id === rawH.activeGroupId) ? rawH.activeGroupId : groups[0].id;
+        return {
+          activeGroupId,
+          groups,
+          completedCount: Math.max(0, Number(rawH.completedCount) || 0),
+          history: Array.isArray(rawH.history) ? rawH.history : []
+        };
+      })(),
       yasin: {
         title: data?.yasin?.title || '41 Yasin-i Şerif',
         target: Math.max(1, Math.min(500, Number(data?.yasin?.target) || 41)),
@@ -666,22 +699,93 @@ class IbadetStore {
     return true;
   }
 
-  // --- HATİM (30 CÜZ) İŞLEMLERİ ---
+  // --- HATİM (ÇOKLU GRUP & 30 CÜZ) İŞLEMLERİ ---
+
+  getActiveHatimGroup() {
+    const groups = this.state.hatim.groups || [];
+    return groups.find((g) => g.id === this.state.hatim.activeGroupId) || groups[0];
+  }
+
+  setActiveHatimGroup(id) {
+    if (this.state.hatim.groups.some((g) => g.id === id)) {
+      this.state.hatim.activeGroupId = id;
+      this._notify();
+    }
+  }
+
+  createHatimGroup({ name, mode = 'all', targetJuz = [], dailyJuzGoal = 1 }) {
+    const all30 = Array.from({ length: 30 }, (_, i) => i + 1);
+    const cleanMode = mode === 'custom' ? 'custom' : 'all';
+    const cleanTarget = cleanMode === 'custom'
+      ? [...new Set(targetJuz.map(Number).filter((n) => n >= 1 && n <= 30))].sort((a, b) => a - b)
+      : all30;
+    if (cleanTarget.length === 0) return null;
+
+    this._pushUndo('Yeni hatim grubu');
+    const grp = {
+      id: `grp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: (name || '').trim() || (cleanMode === 'custom' ? 'Hatim Grubu' : 'Tam Hatim'),
+      mode: cleanMode,
+      targetJuz: cleanTarget,
+      checkedJuz: [],
+      dailyJuzGoal: Math.max(1, Math.min(30, Number(dailyJuzGoal) || 1))
+    };
+    this.state.hatim.groups.push(grp);
+    this.state.hatim.activeGroupId = grp.id;
+    this._addLog('hatim', 'Yeni Grup Oluşturuldu', `${grp.name} (${grp.targetJuz.length} cüz)`, 0);
+    this._notify();
+    return grp;
+  }
+
+  updateHatimGroup(id, { name, mode, targetJuz, dailyJuzGoal }) {
+    const grp = this.state.hatim.groups.find((g) => g.id === id);
+    if (!grp) return false;
+    const all30 = Array.from({ length: 30 }, (_, i) => i + 1);
+
+    this._pushUndo('Hatim grubu düzenle');
+    if (typeof name === 'string' && name.trim()) grp.name = name.trim();
+    if (mode === 'all' || mode === 'custom') grp.mode = mode;
+    if (grp.mode === 'all') {
+      grp.targetJuz = all30;
+    } else if (Array.isArray(targetJuz) && targetJuz.length > 0) {
+      grp.targetJuz = [...new Set(targetJuz.map(Number).filter((n) => n >= 1 && n <= 30))].sort((a, b) => a - b);
+      grp.checkedJuz = grp.checkedJuz.filter((n) => grp.targetJuz.includes(n));
+    }
+    if (dailyJuzGoal !== undefined) {
+      grp.dailyJuzGoal = Math.max(1, Math.min(30, Number(dailyJuzGoal) || 1));
+    }
+    this._notify();
+    return true;
+  }
+
+  deleteHatimGroup(id) {
+    if (this.state.hatim.groups.length <= 1) return false;
+    const idx = this.state.hatim.groups.findIndex((g) => g.id === id);
+    if (idx === -1) return false;
+    this._pushUndo('Hatim grubu sil');
+    this.state.hatim.groups.splice(idx, 1);
+    if (this.state.hatim.activeGroupId === id) {
+      this.state.hatim.activeGroupId = this.state.hatim.groups[0].id;
+    }
+    this._notify();
+    return true;
+  }
 
   toggleJuz(juzNum) {
+    const grp = this.getActiveHatimGroup();
+    if (!grp) return false;
     const n = Number(juzNum);
-    if (n < 1 || n > 30) return false;
-    const arr = this.state.hatim.checkedJuz;
-    const idx = arr.indexOf(n);
-    this._pushUndo(`${n}. Cüz`);
+    if (!grp.targetJuz.includes(n)) return false;
+    const idx = grp.checkedJuz.indexOf(n);
+    this._pushUndo(`${grp.name} — ${n}. Cüz`);
     let checked = false;
     if (idx === -1) {
-      arr.push(n);
-      arr.sort((a, b) => a - b);
+      grp.checkedJuz.push(n);
+      grp.checkedJuz.sort((a, b) => a - b);
       checked = true;
-      this._addLog('hatim', 'Cüz Okundu', `${n}. Cüz tamamlandı (${arr.length}/30)`, 0);
+      this._addLog('hatim', 'Cüz Okundu', `${grp.name}: ${n}. Cüz (${grp.checkedJuz.length}/${grp.targetJuz.length})`, 0);
     } else {
-      arr.splice(idx, 1);
+      grp.checkedJuz.splice(idx, 1);
       checked = false;
     }
     this._notify();
@@ -689,43 +793,39 @@ class IbadetStore {
   }
 
   checkNextJuz() {
-    const set = new Set(this.state.hatim.checkedJuz);
-    for (let i = 1; i <= 30; i++) {
-      if (!set.has(i)) {
-        this.toggleJuz(i);
-        return i;
+    const grp = this.getActiveHatimGroup();
+    if (!grp) return null;
+    const set = new Set(grp.checkedJuz);
+    for (const n of grp.targetJuz) {
+      if (!set.has(n)) {
+        this.toggleJuz(n);
+        return n;
       }
     }
     return null;
   }
 
   completeHatimAndRestart() {
+    const grp = this.getActiveHatimGroup();
+    if (!grp) return;
     this._pushUndo('Hatim tamamla');
     this.state.hatim.completedCount += 1;
     this.state.hatim.history.unshift({
       id: `${Date.now()}`,
-      title: this.state.hatim.title || 'Kur’an-ı Kerim Hatmi',
+      title: grp.name,
+      totalJuz: grp.targetJuz.length,
       completedAt: new Date().toISOString()
     });
-    this.state.hatim.checkedJuz = [];
-    this._addLog('hatim', 'Hatim Tamamlandı', `${this.state.hatim.title} (Toplam: ${this.state.hatim.completedCount})`, 0);
-    this._notify();
-  }
-
-  updateHatimMeta({ title, dailyJuzGoal }) {
-    if (typeof title === 'string') {
-      this.state.hatim.title = title.trim() || 'Kur’an-ı Kerim Hatmi';
-    }
-    if (dailyJuzGoal !== undefined) {
-      this.state.hatim.dailyJuzGoal = Math.max(1, Math.min(30, Number(dailyJuzGoal) || 1));
-    }
+    grp.checkedJuz = [];
+    this._addLog('hatim', 'Hatim Tamamlandı', `${grp.name} (${grp.targetJuz.length} cüz)`, 0);
     this._notify();
   }
 
   resetHatimProgress() {
-    if (this.state.hatim.checkedJuz.length === 0) return;
+    const grp = this.getActiveHatimGroup();
+    if (!grp || grp.checkedJuz.length === 0) return;
     this._pushUndo('Hatim sıfırla');
-    this.state.hatim.checkedJuz = [];
+    grp.checkedJuz = [];
     this._notify();
   }
 
