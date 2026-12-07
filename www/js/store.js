@@ -1,6 +1,7 @@
 // Yerel veri deposu (localStorage), Geri Al (Undo) yığını ve JSON yedekleme
 
 import { getTodayStr, getActivePrayers, PRAYER_LIST, FAST_TYPES } from './utils.js';
+import { DEFAULT_ZIKIR_LIST } from './islamic.js';
 
 const STORAGE_KEY = 'ibadet_takip_data_v1';
 const MAX_LOGS = 300;
@@ -21,10 +22,18 @@ function createDefaultState() {
       kefaretCompleted: 0,
       records: [] // { id, date, type, note, createdAt }
     },
+    zikir: {
+      activeId: 'tesbihat',
+      counts: {},
+      totalAllTime: 0,
+      dailyTotals: {},
+      customList: []
+    },
     logs: [], // { id, category, action, detail, delta, timestamp }
     settings: {
       includeVitir: true,
       dailyKazaGoal: 6,
+      city: 'İstanbul',
       theme: 'system', // 'system' | 'light' | 'dark'
       haptics: true
     }
@@ -64,6 +73,13 @@ class IbadetStore {
         kefaretDebt: Math.max(0, Number(data?.fasts?.kefaretDebt) || 0),
         kefaretCompleted: Math.max(0, Number(data?.fasts?.kefaretCompleted) || 0),
         records: Array.isArray(data?.fasts?.records) ? data.fasts.records : []
+      },
+      zikir: {
+        activeId: data?.zikir?.activeId || 'tesbihat',
+        counts: data?.zikir?.counts && typeof data.zikir.counts === 'object' ? data.zikir.counts : {},
+        totalAllTime: Math.max(0, Number(data?.zikir?.totalAllTime) || 0),
+        dailyTotals: data?.zikir?.dailyTotals && typeof data.zikir.dailyTotals === 'object' ? data.zikir.dailyTotals : {},
+        customList: Array.isArray(data?.zikir?.customList) ? data.zikir.customList : []
       },
       logs: Array.isArray(data?.logs) ? data.logs.slice(0, MAX_LOGS) : [],
       settings: {
@@ -347,6 +363,67 @@ class IbadetStore {
       this.state.fasts.kefaretCompleted = Math.max(0, this.state.fasts.kefaretCompleted - 1);
     }
     this._addLog('oruc', 'Kayıt Silindi', `${rec.date} (${FAST_TYPES[rec.type]?.short || rec.type})`, 0);
+    this._notify();
+    return true;
+  }
+
+  // --- ZİKİRMATİK İŞLEMLERİ ---
+
+  getAllZikirs() {
+    return [...DEFAULT_ZIKIR_LIST, ...(this.state.zikir.customList || [])];
+  }
+
+  setActiveZikir(id) {
+    this.state.zikir.activeId = id;
+    this._notify();
+  }
+
+  incrementZikir(id) {
+    const key = id || this.state.zikir.activeId || 'tesbihat';
+    const curr = this.state.zikir.counts[key] || 0;
+    const item = this.getAllZikirs().find((z) => z.id === key);
+    const target = item?.target || 33;
+    const next = curr + 1;
+    this.state.zikir.counts[key] = next;
+    this.state.zikir.totalAllTime = (this.state.zikir.totalAllTime || 0) + 1;
+    const today = getTodayStr();
+    this.state.zikir.dailyTotals[today] = (this.state.zikir.dailyTotals[today] || 0) + 1;
+    this._notify();
+    return { count: next, target, completedRound: next > 0 && next % target === 0 };
+  }
+
+  resetZikir(id) {
+    const key = id || this.state.zikir.activeId || 'tesbihat';
+    if ((this.state.zikir.counts[key] || 0) === 0) return;
+    this._pushUndo('Zikir sayacını sıfırla');
+    this.state.zikir.counts[key] = 0;
+    this._notify();
+  }
+
+  addCustomZikir({ title, arabic = '', target = 33 }) {
+    const cleanTitle = (title || '').trim();
+    if (!cleanTitle) return null;
+    const item = {
+      id: `custom_${Date.now()}`,
+      title: cleanTitle,
+      arabic: (arabic || '').trim(),
+      target: Math.max(1, Math.min(10000, Number(target) || 33)),
+      custom: true
+    };
+    this.state.zikir.customList.push(item);
+    this.state.zikir.activeId = item.id;
+    this._notify();
+    return item;
+  }
+
+  deleteCustomZikir(id) {
+    const idx = this.state.zikir.customList.findIndex((z) => z.id === id);
+    if (idx === -1) return false;
+    this.state.zikir.customList.splice(idx, 1);
+    delete this.state.zikir.counts[id];
+    if (this.state.zikir.activeId === id) {
+      this.state.zikir.activeId = 'tesbihat';
+    }
     this._notify();
     return true;
   }

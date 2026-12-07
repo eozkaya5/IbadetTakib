@@ -1,4 +1,4 @@
-// Ana uygulama denetleyicisi: Gezinme, olay yönetimi, PWA kurulumu, tema ve bildirimler
+// Ana uygulama denetleyicisi: Gezinme, canlı vakit sayacı, zikirmatik, takvim, PWA ve tema
 
 import { store } from './store.js';
 import {
@@ -12,12 +12,16 @@ import {
   isIOSDevice,
   isStandaloneMode
 } from './utils.js';
+import { getNextPrayerCountdown } from './prayerTimes.js';
+import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
   renderNamaz,
   renderOruc,
-  renderStats,
-  renderSettings,
+  renderZikir,
+  renderMore,
+  renderCityPickerModal,
+  renderAddZikirModal,
   renderKazaCalcModal,
   renderPrayerAdjustModal,
   renderRecordFastModal,
@@ -27,16 +31,23 @@ import {
 
 const TAB_TITLES = {
   dashboard: 'İbadet Takip',
-  namaz: 'Namaz Borçları',
+  namaz: 'Namaz',
   oruc: 'Oruç Takibi',
-  stats: 'İstatistik & Geçmiş',
-  settings: 'Ayarlar'
+  zikir: 'Zikirmatik',
+  more: 'İstatistik & Ayarlar'
 };
 
+const nowInit = new Date();
 const appState = {
   tab: 'dashboard',
-  calYear: new Date().getFullYear(),
-  calMonth: new Date().getMonth(),
+  namazSubTab: 'kaza', // 'kaza' | 'calendar' | 'vakitler'
+  moreSubTab: 'stats', // 'stats' | 'holy' | 'settings'
+  calYear: nowInit.getFullYear(),
+  calMonth: nowInit.getMonth(),
+  prayerCalYear: nowInit.getFullYear(),
+  prayerCalMonth: nowInit.getMonth(),
+  selectedPrayerDate: getTodayStr(),
+  quoteOffset: 0,
   deferredPrompt: null,
   toastTimer: null
 };
@@ -65,7 +76,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', effective);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', effective === 'dark' ? '#0B1511' : '#0D5C3E');
+    metaTheme.setAttribute('content', effective === 'dark' ? '#09131E' : '#0D1B2A');
   }
 }
 
@@ -109,10 +120,13 @@ modalOverlay.addEventListener('click', (e) => {
 function render() {
   const state = store.state;
   const summary = store.getSummary();
+  const hijri = getHijriDate(new Date());
 
   applyTheme(state.settings.theme);
   headerTitleEl.textContent = TAB_TITLES[appState.tab] || 'İbadet Takip';
-  headerSubtitleEl.textContent = getTodayHeaderTR();
+  headerSubtitleEl.textContent = hijri.formatted
+    ? `${getTodayHeaderTR()} • ${hijri.formatted}`
+    : getTodayHeaderTR();
   undoHeaderBtn.disabled = !store.canUndo();
 
   const canInstall = Boolean(appState.deferredPrompt) || (isIOSDevice() && !isStandaloneMode());
@@ -124,10 +138,18 @@ function render() {
 
   switch (appState.tab) {
     case 'dashboard':
-      mainEl.innerHTML = renderDashboard(state, summary, { showInstallBanner: canInstall });
+      mainEl.innerHTML = renderDashboard(state, summary, {
+        showInstallBanner: canInstall,
+        quoteOffset: appState.quoteOffset
+      });
       break;
     case 'namaz':
-      mainEl.innerHTML = renderNamaz(state, summary);
+      mainEl.innerHTML = renderNamaz(state, summary, {
+        namazSubTab: appState.namazSubTab,
+        prayerCalYear: appState.prayerCalYear,
+        prayerCalMonth: appState.prayerCalMonth,
+        selectedPrayerDate: appState.selectedPrayerDate
+      });
       break;
     case 'oruc':
       mainEl.innerHTML = renderOruc(state, summary, {
@@ -135,14 +157,28 @@ function render() {
         calMonth: appState.calMonth
       });
       break;
-    case 'stats':
-      mainEl.innerHTML = renderStats(state, summary);
+    case 'zikir':
+      mainEl.innerHTML = renderZikir(state, store.getAllZikirs());
       break;
-    case 'settings':
-      mainEl.innerHTML = renderSettings(state);
+    case 'more':
+      mainEl.innerHTML = renderMore(state, summary, {
+        moreSubTab: appState.moreSubTab
+      });
       break;
   }
 }
+
+// Canlı Geri Sayım (1 saniyede bir sadece sayaç metnini günceller)
+setInterval(() => {
+  const cdEl = document.getElementById('live-countdown');
+  if (!cdEl) return;
+  const info = getNextPrayerCountdown(new Date(), store.state.settings.city);
+  cdEl.textContent = info.countdownStr;
+  const lblEl = document.getElementById('live-next-label');
+  if (lblEl) {
+    lblEl.textContent = `${info.next.label} vaktine kalan`;
+  }
+}, 1000);
 
 function setTab(tab) {
   if (!TAB_TITLES[tab]) return;
@@ -199,6 +235,36 @@ window.addEventListener('appinstalled', () => {
   showToast('İbadet Takip ana ekrana kuruldu!');
   render();
 });
+
+// Şehir Seçici Modalı
+function openCityPicker() {
+  openModal('Şehir Seçimi', renderCityPickerModal(store.state.settings.city), () => {
+    document.getElementById('btn-save-city').addEventListener('click', () => {
+      const city = document.getElementById('modal-city-select').value;
+      store.updateSettings({ city });
+      closeModal();
+      showToast(`Namaz vakitleri ${city} için güncellendi.`);
+    });
+  });
+}
+
+// Özel Zikir Ekleme Modalı
+function openAddZikir() {
+  openModal('Yeni Zikir Ekle', renderAddZikirModal(), () => {
+    document.getElementById('btn-save-zikir').addEventListener('click', () => {
+      const title = document.getElementById('zikir-new-title').value;
+      const arabic = document.getElementById('zikir-new-arabic').value;
+      const target = document.getElementById('zikir-new-target').value;
+      const added = store.addCustomZikir({ title, arabic, target });
+      if (!added) {
+        showToast('Lütfen bir zikir adı yazın.');
+        return;
+      }
+      closeModal();
+      showToast(`"${added.title}" eklendi.`);
+    });
+  });
+}
 
 // Kaza Hesaplayıcı Modalı
 function openKazaCalc() {
@@ -353,6 +419,26 @@ mainEl.addEventListener('click', (e) => {
       setTab(target.dataset.tab);
       break;
 
+    case 'set-namaz-subtab':
+      appState.namazSubTab = target.dataset.subtab;
+      render();
+      break;
+
+    case 'set-more-subtab':
+      appState.moreSubTab = target.dataset.subtab;
+      render();
+      break;
+
+    case 'open-city-picker':
+      openCityPicker();
+      break;
+
+    case 'next-quote':
+      appState.quoteOffset++;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
     case 'trigger-install':
       triggerInstallFlow();
       break;
@@ -366,15 +452,38 @@ mainEl.addEventListener('click', (e) => {
 
     case 'cycle-daily': {
       const key = target.dataset.key;
-      const today = getTodayStr();
-      const curr = store.state.prayers.daily[today]?.[key] || null;
+      const dateStr = target.dataset.date || getTodayStr();
+      const curr = store.state.prayers.daily[dateStr]?.[key] || null;
       const next = curr === null ? 'done' : curr === 'done' ? 'missed' : null;
-      store.setDailyPrayerStatus(today, key, next);
+      store.setDailyPrayerStatus(dateStr, key, next);
       triggerHaptic(haptics, 10);
       if (next === 'done') showToast('Vakit kılındı olarak işaretlendi ✓', true);
       else if (next === 'missed') showToast('Vakit kazaya eklendi (+1 borç)', true);
       break;
     }
+
+    case 'select-prayer-date':
+      appState.selectedPrayerDate = target.dataset.date;
+      render();
+      break;
+
+    case 'pcal-prev':
+      appState.prayerCalMonth--;
+      if (appState.prayerCalMonth < 0) {
+        appState.prayerCalMonth = 11;
+        appState.prayerCalYear--;
+      }
+      render();
+      break;
+
+    case 'pcal-next':
+      appState.prayerCalMonth++;
+      if (appState.prayerCalMonth > 11) {
+        appState.prayerCalMonth = 0;
+        appState.prayerCalYear++;
+      }
+      render();
+      break;
 
     case 'prayer-kaza-minus': {
       const key = target.dataset.key;
@@ -463,6 +572,41 @@ mainEl.addEventListener('click', (e) => {
       render();
       break;
 
+    case 'select-zikir':
+      store.setActiveZikir(target.dataset.id);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'tap-zikir': {
+      const id = target.dataset.id;
+      const res = store.incrementZikir(id);
+      if (res.completedRound || (id === 'tesbihat' && res.count % 33 === 0)) {
+        triggerHaptic(haptics, 40);
+        if (res.completedRound) {
+          showToast('Hedef tamamlandı! Allah kabul etsin ✨');
+        }
+      } else {
+        triggerHaptic(haptics, 10);
+      }
+      break;
+    }
+
+    case 'reset-zikir':
+      store.resetZikir(target.dataset.id);
+      triggerHaptic(haptics, 14);
+      showToast('Zikir sayacı sıfırlandı.', true);
+      break;
+
+    case 'open-add-zikir':
+      openAddZikir();
+      break;
+
+    case 'delete-zikir':
+      if (store.deleteCustomZikir(target.dataset.id)) {
+        showToast('Özel zikir silindi.');
+      }
+      break;
+
     case 'set-theme':
       store.updateSettings({ theme: target.dataset.themeVal });
       triggerHaptic(haptics, 8);
@@ -488,7 +632,7 @@ mainEl.addEventListener('click', (e) => {
       break;
 
     case 'reset-all':
-      if (window.confirm('Tüm namaz ve oruç kayıtlarınız sıfırlanacak. Emin misiniz?')) {
+      if (window.confirm('Tüm namaz, oruç ve zikir kayıtlarınız sıfırlanacak. Emin misiniz?')) {
         store.resetAllData();
         showToast('Tüm veriler sıfırlandı.', true);
       }
@@ -504,6 +648,8 @@ mainEl.addEventListener('change', (e) => {
 
   if (el.type === 'checkbox') {
     store.updateSettings({ [setting]: el.checked });
+  } else if (el.tagName === 'SELECT') {
+    store.updateSettings({ [setting]: el.value });
   } else if (el.type === 'number') {
     const val = Math.max(1, Math.min(60, Number(el.value) || 6));
     store.updateSettings({ [setting]: val });

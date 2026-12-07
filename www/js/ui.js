@@ -15,6 +15,13 @@ import {
   escapeHTML,
   isStandaloneMode
 } from './utils.js';
+import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
+import {
+  getHijriDate,
+  getSunnahFastBadge,
+  getUpcomingHolyDays,
+  getQuoteForIndex
+} from './islamic.js';
 
 function renderProgressRing(percent) {
   const clamped = Math.max(0, Math.min(100, percent || 0));
@@ -36,14 +43,45 @@ function renderProgressRing(percent) {
   `;
 }
 
+function renderVakitBanner(cityName) {
+  const info = getNextPrayerCountdown(new Date(), cityName);
+  const strip = info.times
+    .map((t) => {
+      const isActive = t.key === info.current.key;
+      return `
+        <div class="vakit-pill ${isActive ? 'active' : ''}">
+          <div class="vakit-pill-name">${t.label}</div>
+          <div class="vakit-pill-time">${t.timeStr}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <section class="vakit-banner">
+      <div class="vakit-banner-top">
+        <div>
+          <div id="live-next-label" class="vakit-next-label">${info.next.label} vaktine kalan</div>
+          <div id="live-countdown" class="vakit-countdown">${info.countdownStr}</div>
+        </div>
+        <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.city)} ▾</button>
+      </div>
+      <div class="vakit-strip">
+        ${strip}
+      </div>
+    </section>
+  `;
+}
+
 // 1. ÖZET (DASHBOARD)
-export function renderDashboard(state, summary, { showInstallBanner }) {
+export function renderDashboard(state, summary, { showInstallBanner, quoteOffset }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
   const today = getTodayStr();
   const todayDaily = state.prayers.daily[today] || {};
   const streak = computeStreak(state.logs, state.prayers.daily);
   const eta = estimateFinishDate(summary.totalPrayerDebt, state.settings.dailyKazaGoal);
   const goalPct = Math.min(100, Math.round((summary.todayKazaCount / Math.max(1, state.settings.dailyKazaGoal)) * 100));
+  const quote = getQuoteForIndex(quoteOffset);
 
   const dailyChips = activePrayers
     .map((p) => {
@@ -51,7 +89,7 @@ export function renderDashboard(state, summary, { showInstallBanner }) {
       const cls = st === 'done' ? 'status-done' : st === 'missed' ? 'status-missed' : '';
       const stateLabel = st === 'done' ? 'Kılındı ✓' : st === 'missed' ? 'Kaza (+1)' : 'Bekliyor';
       return `
-        <button class="daily-chip ${cls}" data-action="cycle-daily" data-key="${p.key}" type="button">
+        <button class="daily-chip ${cls}" data-action="cycle-daily" data-date="${today}" data-key="${p.key}" type="button">
           <span class="daily-chip-icon">${p.icon}</span>
           <span class="daily-chip-name">${p.label}</span>
           <span class="daily-chip-state">${stateLabel}</span>
@@ -73,6 +111,8 @@ export function renderDashboard(state, summary, { showInstallBanner }) {
       </div>`
         : ''
     }
+
+    ${renderVakitBanner(state.settings.city)}
 
     <section class="hero-card">
       <div class="hero-top">
@@ -100,8 +140,8 @@ export function renderDashboard(state, summary, { showInstallBanner }) {
           <div class="hero-stat-lbl">Oruç Borcu</div>
         </div>
         <div class="hero-stat">
-          <div class="hero-stat-val">${formatNumber(summary.totalFastKazaDone)} gün</div>
-          <div class="hero-stat-lbl">Tutulan Kaza</div>
+          <div class="hero-stat-val">${formatNumber(state.zikir.dailyTotals[today] || 0)}</div>
+          <div class="hero-stat-lbl">Bugün Zikir</div>
         </div>
       </div>
     </section>
@@ -115,6 +155,14 @@ export function renderDashboard(state, summary, { showInstallBanner }) {
       </div>
       <div class="daily-grid">
         ${dailyChips}
+      </div>
+    </section>
+
+    <section class="quote-card">
+      <p class="quote-text">“${escapeHTML(quote.text)}”</p>
+      <div class="quote-footer">
+        <span class="quote-source">— ${escapeHTML(quote.source)}</span>
+        <button class="btn btn-subtle btn-sm" data-action="next-quote" type="button">Değiştir ↻</button>
       </div>
     </section>
 
@@ -162,10 +210,133 @@ export function renderDashboard(state, summary, { showInstallBanner }) {
   `;
 }
 
-// 2. NAMAZ EKRANI
-export function renderNamaz(state, summary) {
+// 2. NAMAZ EKRANI (Kaza Borçları | Günlük Takvim | Vakitler)
+export function renderNamaz(state, summary, { namazSubTab, prayerCalYear, prayerCalMonth, selectedPrayerDate }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
 
+  const subTabs = `
+    <div class="segmented">
+      <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza Borçları</button>
+      <button class="seg-btn ${namazSubTab === 'calendar' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="calendar" type="button">Günlük Takvim</button>
+      <button class="seg-btn ${namazSubTab === 'vakitler' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="vakitler" type="button">Vakitler</button>
+    </div>
+  `;
+
+  if (namazSubTab === 'vakitler') {
+    const info = getNextPrayerCountdown(new Date(), state.settings.city);
+    const rows = info.times
+      .map((t) => {
+        const isCurrent = t.key === info.current.key;
+        const isNext = t.key === info.next.key;
+        return `
+          <div class="list-item" style="${isCurrent ? 'border-color:var(--gold);background:var(--gold-soft);' : ''}">
+            <div class="list-item-main">
+              <div class="list-item-title">
+                <span>${t.icon} ${t.label}</span>
+                ${isCurrent ? '<span class="badge badge-gold">Şu An</span>' : ''}
+                ${isNext ? '<span class="badge badge-green">Sıradaki</span>' : ''}
+              </div>
+            </div>
+            <strong style="font-size:1.1rem;font-variant-numeric:tabular-nums;">${t.timeStr}</strong>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      ${subTabs}
+      ${renderVakitBanner(state.settings.city)}
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHTML(info.city)} Namaz Vakitleri</h2>
+            <p class="card-subtitle">Çevrimdışı Diyanet standart açıları (UTC+3)</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" data-action="open-city-picker" type="button">Şehir Değiştir</button>
+        </div>
+        <div class="list-stack">
+          ${rows}
+        </div>
+      </section>
+    `;
+  }
+
+  if (namazSubTab === 'calendar') {
+    const firstDay = new Date(prayerCalYear, prayerCalMonth, 1);
+    const daysInMonth = new Date(prayerCalYear, prayerCalMonth + 1, 0).getDate();
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const todayStr = getTodayStr();
+    const selDate = selectedPrayerDate || todayStr;
+    const selDaily = state.prayers.daily[selDate] || {};
+
+    let cells = DAYS_SHORT_TR.map((d) => `<div class="cal-dow">${d}</div>`).join('');
+    for (let i = 0; i < startOffset; i++) {
+      cells += `<div class="cal-cell empty"></div>`;
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = formatDateISO(new Date(prayerCalYear, prayerCalMonth, day));
+      const dayObj = state.prayers.daily[iso] || {};
+      const doneCnt = activePrayers.filter((p) => dayObj[p.key] === 'done').length;
+      const missedCnt = activePrayers.filter((p) => dayObj[p.key] === 'missed').length;
+      let dotColor = '';
+      if (missedCnt > 0) dotColor = '#DC2626';
+      else if (doneCnt === activePrayers.length) dotColor = '#059669';
+      else if (doneCnt > 0) dotColor = '#F59E0B';
+
+      cells += `
+        <button class="cal-cell ${iso === todayStr ? 'today' : ''} ${iso === selDate ? 'selected' : ''}" data-action="select-prayer-date" data-date="${iso}" type="button">
+          <span>${day}</span>
+          ${dotColor ? `<span class="cal-dots"><span class="cal-dot" style="background:${iso === selDate ? '#FFFFFF' : dotColor}"></span></span>` : ''}
+        </button>
+      `;
+    }
+
+    const selChips = activePrayers
+      .map((p) => {
+        const st = selDaily[p.key] || null;
+        const cls = st === 'done' ? 'status-done' : st === 'missed' ? 'status-missed' : '';
+        const stateLabel = st === 'done' ? 'Kılındı ✓' : st === 'missed' ? 'Kaza (+1)' : 'Bekliyor';
+        return `
+          <button class="daily-chip ${cls}" data-action="cycle-daily" data-date="${selDate}" data-key="${p.key}" type="button">
+            <span class="daily-chip-icon">${p.icon}</span>
+            <span class="daily-chip-name">${p.label}</span>
+            <span class="daily-chip-state">${stateLabel}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    return `
+      ${subTabs}
+      <section class="card">
+        <div class="calendar-header">
+          <button class="icon-btn-sm" data-action="pcal-prev" aria-label="Önceki Ay" type="button">‹</button>
+          <strong style="font-size:0.95rem;">${MONTHS_TR[prayerCalMonth]} ${prayerCalYear}</strong>
+          <button class="icon-btn-sm" data-action="pcal-next" aria-label="Sonraki Ay" type="button">›</button>
+        </div>
+        <div class="calendar-grid">
+          ${cells}
+        </div>
+        <p class="form-hint" style="margin:10px 0 0;text-align:center;">
+          🟢 Tam kılındı &nbsp;•&nbsp; 🟡 Kısmi &nbsp;•&nbsp; 🔴 Kazaya kalan var
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${formatDateTR(selDate)} Vakitleri</h2>
+            <p class="card-subtitle">Geçmiş bir günü düzenlemek için vakitlere dokunun</p>
+          </div>
+        </div>
+        <div class="daily-grid">
+          ${selChips}
+        </div>
+      </section>
+    `;
+  }
+
+  // Varsayılan alt sekme: Kaza Borçları
   const cards = activePrayers
     .map((p) => {
       const debt = state.prayers.debt[p.key] || 0;
@@ -193,6 +364,7 @@ export function renderNamaz(state, summary) {
     .join('');
 
   return `
+    ${subTabs}
     <div class="mini-grid">
       <div class="mini-card">
         <div class="mini-card-label">Kalan Namaz Borcu</div>
@@ -227,13 +399,12 @@ export function renderNamaz(state, summary) {
 
 // 3. ORUÇ EKRANI
 export function renderOruc(state, summary, { calYear, calMonth }) {
-  // Takvim günleri oluştur
   const firstDay = new Date(calYear, calMonth, 1);
   const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-  const startOffset = (firstDay.getDay() + 6) % 7; // Pazartesi = 0
+  const startOffset = (firstDay.getDay() + 6) % 7;
   const todayStr = getTodayStr();
+  const sunnahReasons = getSunnahFastBadge(new Date());
 
-  // Ay içindeki kayıtları gün bazında grupla
   const monthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
   const byDate = {};
   for (const rec of state.fasts.records) {
@@ -286,6 +457,16 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
           .join('');
 
   return `
+    ${
+      sunnahReasons.length > 0
+        ? `
+      <div class="sunnah-banner">
+        <span style="font-size:1.25rem;">✨</span>
+        <div><strong>Bugün Nafile Oruç Günü:</strong> ${escapeHTML(sunnahReasons.join(' • '))}</div>
+      </div>`
+        : ''
+    }
+
     <section class="card">
       <div class="card-header">
         <div>
@@ -364,12 +545,170 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
   `;
 }
 
-// 4. İSTATİSTİK & GEÇMİŞ EKRANI
+// 4. ZİKİRMATİK & TESBİHAT EKRANI
+export function renderZikir(state, allZikirs) {
+  const activeId = state.zikir.activeId || 'tesbihat';
+  const active = allZikirs.find((z) => z.id === activeId) || allZikirs[0];
+  const count = state.zikir.counts[active.id] || 0;
+  const target = active.target || 33;
+  const today = getTodayStr();
+  const todayTotal = state.zikir.dailyTotals[today] || 0;
+
+  // Tesbihat modunda 33'lük aşama gösterimi
+  let displayTitle = active.title;
+  let displayArabic = active.arabic;
+  let phaseProgress = count % target;
+  if (count > 0 && phaseProgress === 0) phaseProgress = target;
+  let subInfo = `Hedef: ${target} • Tamamlanan tur: ${Math.floor(count / target)}`;
+
+  if (active.isTesbihat) {
+    const stepIn99 = count % 99;
+    if (count > 0 && stepIn99 === 0) {
+      displayTitle = 'Tesbihat Tamamlandı ✓';
+      displayArabic = 'لَا إِلٰهَ إِلَّا اللّٰهُ وَحْدَهُ لَا شَرِيكَ لَهُ';
+      subInfo = `33×3 tamamlandı (Tur: ${Math.floor(count / 99)})`;
+    } else if (stepIn99 < 33) {
+      displayTitle = '1/3 • Sübhanallah';
+      displayArabic = 'سُبْحَانَ اللّٰهِ';
+      subInfo = `Sübhanallah: ${stepIn99} / 33`;
+    } else if (stepIn99 < 66) {
+      displayTitle = '2/3 • Elhamdülillah';
+      displayArabic = 'اَلْحَمْدُ لِلّٰهِ';
+      subInfo = `Elhamdülillah: ${stepIn99 - 33} / 33`;
+    } else {
+      displayTitle = '3/3 • Allahu Ekber';
+      displayArabic = 'اَللّٰهُ اَكْبَرُ';
+      subInfo = `Allahu Ekber: ${stepIn99 - 66} / 33`;
+    }
+  }
+
+  const r = 98;
+  const c = 2 * Math.PI * r;
+  const ratio = Math.min(1, phaseProgress / target);
+  const offset = c - ratio * c;
+
+  const chips = allZikirs
+    .map(
+      (z) =>
+        `<button class="zikir-chip ${z.id === active.id ? 'active' : ''}" data-action="select-zikir" data-id="${z.id}" type="button">${escapeHTML(z.title)}</button>`
+    )
+    .join('');
+
+  return `
+    <div style="display:flex;align-items:center;gap:8px;">
+      <div class="zikir-chips" style="flex:1;">
+        ${chips}
+      </div>
+      <button class="btn btn-soft btn-sm" data-action="open-add-zikir" type="button" style="flex-shrink:0;">+ Yeni</button>
+    </div>
+
+    <section class="card zikir-stage">
+      ${displayArabic ? `<div class="zikir-arabic">${escapeHTML(displayArabic)}</div>` : ''}
+      <h2 class="zikir-title">${escapeHTML(displayTitle)}</h2>
+      <p class="zikir-sub">${escapeHTML(subInfo)}</p>
+
+      <button class="zikir-pad" data-action="tap-zikir" data-id="${active.id}" type="button" aria-label="Zikir sayacını artır">
+        <svg viewBox="0 0 210 210">
+          <circle cx="105" cy="105" r="${r}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="7" />
+          <circle cx="105" cy="105" r="${r}" fill="none" stroke="#F0C35E" stroke-width="7"
+            stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
+        </svg>
+        <span class="zikir-count">${formatNumber(count)}</span>
+        <span class="zikir-target">${phaseProgress} / ${target}</span>
+        <span class="zikir-tap-hint">Saymak için dokun</span>
+      </button>
+
+      <div class="btn-row" style="width:100%;margin-top:18px;">
+        <button class="btn btn-subtle" data-action="reset-zikir" data-id="${active.id}" type="button">↺ Sıfırla</button>
+        ${
+          active.custom
+            ? `<button class="btn btn-danger-soft" data-action="delete-zikir" data-id="${active.id}" type="button">🗑 Sil</button>`
+            : ''
+        }
+      </div>
+    </section>
+
+    <div class="mini-grid">
+      <div class="mini-card">
+        <div class="mini-card-label">Bugün Çekilen</div>
+        <div class="mini-card-value" style="color:var(--primary);">${formatNumber(todayTotal)}</div>
+        <div class="mini-card-sub">Günlük toplam zikir</div>
+      </div>
+      <div class="mini-card">
+        <div class="mini-card-label">Tüm Zamanlar</div>
+        <div class="mini-card-value" style="color:var(--gold);">${formatNumber(state.zikir.totalAllTime)}</div>
+        <div class="mini-card-sub">Kayıtlı toplam zikir</div>
+      </div>
+    </div>
+  `;
+}
+
+// 5. DİĞER EKRANI (İstatistik | Mübarek Günler | Ayarlar)
+export function renderMore(state, summary, { moreSubTab }) {
+  const subTabs = `
+    <div class="segmented">
+      <button class="seg-btn ${moreSubTab === 'stats' ? 'active' : ''}" data-action="set-more-subtab" data-subtab="stats" type="button">İstatistik</button>
+      <button class="seg-btn ${moreSubTab === 'holy' ? 'active' : ''}" data-action="set-more-subtab" data-subtab="holy" type="button">Mübarek Günler</button>
+      <button class="seg-btn ${moreSubTab === 'settings' ? 'active' : ''}" data-action="set-more-subtab" data-subtab="settings" type="button">Ayarlar</button>
+    </div>
+  `;
+
+  if (moreSubTab === 'holy') {
+    const todayHijri = getHijriDate(new Date());
+    const upcoming = getUpcomingHolyDays(new Date());
+    const items = upcoming
+      .map((h) => {
+        const iso = formatDateISO(h.gregorianDate);
+        const badgeTxt = h.daysLeft === 0 ? 'Bugün!' : `${h.daysLeft} gün kaldı`;
+        return `
+          <div class="list-item">
+            <div class="list-item-main">
+              <div class="list-item-title">
+                <span>🕌 ${escapeHTML(h.name)}</span>
+                <span class="badge ${h.daysLeft <= 7 ? 'badge-gold' : 'badge-green'}">${badgeTxt}</span>
+              </div>
+              <div class="list-item-sub">${formatDateTR(iso)} • ${escapeHTML(h.hijriStr)}</div>
+              <div class="list-item-sub">${escapeHTML(h.desc)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      ${subTabs}
+      <section class="hero-card" style="padding:18px;">
+        <div class="hero-badge">🌙 Hicri Takvim</div>
+        <div class="hero-metric" style="font-size:1.5rem;">${escapeHTML(todayHijri.formatted)}</div>
+        <div class="hero-sub">Pazartesi &amp; Perşembe günleri ile her Hicri ayın 13, 14 ve 15. günleri (Eyyam-ı Biyd) oruç tutmak sünnettir.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Yaklaşan Mübarek Gün ve Geceler</h2>
+            <p class="card-subtitle">Hicri takvime göre otomatik hesaplanır</p>
+          </div>
+        </div>
+        <div class="list-stack">
+          ${items}
+        </div>
+      </section>
+    `;
+  }
+
+  if (moreSubTab === 'settings') {
+    return `${subTabs}${renderSettings(state)}`;
+  }
+
+  return `${subTabs}${renderStats(state, summary)}`;
+}
+
+// İSTATİSTİK İÇERİĞİ
 export function renderStats(state, summary) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
   const eta = estimateFinishDate(summary.totalPrayerDebt, state.settings.dailyKazaGoal);
   const streak = computeStreak(state.logs, state.prayers.daily);
-
   const maxDebt = Math.max(1, ...activePrayers.map((p) => state.prayers.debt[p.key] || 0));
 
   const bars = activePrayers
@@ -474,13 +813,27 @@ export function renderStats(state, summary) {
   `;
 }
 
-// 5. AYARLAR EKRANI
+// AYARLAR İÇERİĞİ
 export function renderSettings(state) {
   const s = state.settings;
+  const cityOptions = TURKEY_CITIES.map(
+    (c) => `<option value="${escapeHTML(c.name)}" ${c.name === s.city ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+  ).join('');
+
   return `
     <section class="card">
       <div class="card-header">
         <h2 class="card-title">İbadet Tercihleri</h2>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Namaz Vakitleri Şehri</strong>
+          <span>81 il için çevrimdışı ezan vakitleri</span>
+        </div>
+        <select class="form-select" style="width:140px;" data-setting="city">
+          ${cityOptions}
+        </select>
       </div>
 
       <div class="setting-row">
@@ -505,7 +858,7 @@ export function renderSettings(state) {
       <div class="setting-row">
         <div class="setting-info">
           <strong>Dokunmatik Titreşim</strong>
-          <span>Sayaçlara basıldığında hafif haptik geri bildirim</span>
+          <span>Sayaçlara ve zikirmatiğe basıldığında haptik geri bildirim</span>
         </div>
         <label class="switch">
           <input type="checkbox" data-setting="haptics" ${s.haptics ? 'checked' : ''} />
@@ -556,6 +909,39 @@ export function renderSettings(state) {
 }
 
 // --- MODAL İÇERİKLERİ ---
+
+export function renderCityPickerModal(currentCity) {
+  const options = TURKEY_CITIES.map(
+    (c) => `<option value="${escapeHTML(c.name)}" ${c.name === currentCity ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+  ).join('');
+  return `
+    <div class="form-group">
+      <label class="form-label" for="modal-city-select">Şehir Seçin (81 İl)</label>
+      <select id="modal-city-select" class="form-select">
+        ${options}
+      </select>
+    </div>
+    <button id="btn-save-city" class="btn btn-primary btn-block" type="button">Şehri Kaydet</button>
+  `;
+}
+
+export function renderAddZikirModal() {
+  return `
+    <div class="form-group">
+      <label class="form-label" for="zikir-new-title">Zikir Adı</label>
+      <input id="zikir-new-title" class="form-input" type="text" maxlength="50" placeholder="Örn: Ya Latîf, Hasbünallahu..." />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="zikir-new-arabic">Arapça Metin (Opsiyonel)</label>
+      <input id="zikir-new-arabic" class="form-input" type="text" maxlength="80" placeholder="Örn: يَا لَطِيفُ" />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="zikir-new-target">Hedef Sayısı</label>
+      <input id="zikir-new-target" class="form-input" type="number" min="1" max="10000" value="33" />
+    </div>
+    <button id="btn-save-zikir" class="btn btn-primary btn-block" type="button">Zikir Ekle</button>
+  `;
+}
 
 export function renderKazaCalcModal(includeVitir) {
   const activeCount = includeVitir ? 6 : 5;
