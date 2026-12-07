@@ -239,6 +239,24 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
     <section class="card">
       <div class="card-header">
         <div>
+          <h2 class="card-title">Hatim &amp; Yasin Takibi</h2>
+          <p class="card-subtitle">Hatim: <strong>${state.hatim.checkedJuz.length}/30 cüz</strong> • Yasin: <strong>${state.yasin.checkedItems.length}/${state.yasin.target}</strong></p>
+        </div>
+        <button class="btn btn-subtle btn-sm" data-action="goto-tab" data-tab="zikir" type="button">Aç →</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" data-action="open-hatim-subtab" data-subtab="hatim" type="button">
+          📖 Hatim (${30 - state.hatim.checkedJuz.length} Cüz Kaldı)
+        </button>
+        <button class="btn btn-soft" data-action="open-hatim-subtab" data-subtab="yasin" type="button">
+          ✨ Yasin (${Math.max(0, state.yasin.target - state.yasin.checkedItems.length)} Kaldı)
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
           <h2 class="card-title">Oruç Hızlı İşlemler</h2>
           <p class="card-subtitle">Kalan kaza orucu: <strong>${formatNumber(summary.totalFastDebt)} gün</strong></p>
         </div>
@@ -621,8 +639,256 @@ export function renderOruc(state, summary, { calYear, calMonth }) {
   `;
 }
 
-// 4. ZİKİRMATİK & TESBİHAT EKRANI
-export function renderZikir(state, allZikirs) {
+// 4. HATİM, YASİN VE ZİKİRMATİK EKRANI
+export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilter = 'all' } = {}) {
+  const subTabs = `
+    <div class="segmented">
+      <button class="seg-btn ${kuranSubTab === 'hatim' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="hatim" type="button">Hatim (30 Cüz)</button>
+      <button class="seg-btn ${kuranSubTab === 'yasin' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="yasin" type="button">Yasin Takibi</button>
+      <button class="seg-btn ${kuranSubTab === 'zikir' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="zikir" type="button">Zikirmatik</button>
+    </div>
+  `;
+
+  // --- A) HATİM (30 CÜZ) SEKME ---
+  if (kuranSubTab === 'hatim') {
+    const h = state.hatim;
+    const checkedSet = new Set(h.checkedJuz || []);
+    const doneCount = checkedSet.size;
+    const remainCount = 30 - doneCount;
+    const pct = Math.round((doneCount / 30) * 100);
+    const remainPages = remainCount * 20;
+    const eta = estimateFinishDate(remainCount, h.dailyJuzGoal || 1);
+
+    const juzItems = [];
+    for (let i = 1; i <= 30; i++) {
+      const isDone = checkedSet.has(i);
+      if (hatimFilter === 'remaining' && isDone) continue;
+      if (hatimFilter === 'done' && !isDone) continue;
+      const startPage = (i - 1) * 20 + 1;
+      const endPage = i === 30 ? 604 : i * 20;
+      juzItems.push(`
+        <button class="juz-card ${isDone ? 'checked' : ''}" data-action="toggle-juz" data-juz="${i}" type="button">
+          <div class="juz-top">
+            <span class="juz-num">${i}. Cüz</span>
+            <span class="juz-check" aria-hidden="true">✓</span>
+          </div>
+          <span class="juz-pages">Sayfa ${startPage}–${endPage}</span>
+        </button>
+      `);
+    }
+
+    const historyHtml =
+      (h.history || []).length === 0
+        ? ''
+        : `
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Tamamlanan Hatimler</h2>
+            <p class="card-subtitle">Toplam ${formatNumber(h.completedCount)} hatim tamamlandı</p>
+          </div>
+        </div>
+        <div class="list-stack">
+          ${h.history
+            .slice(0, 10)
+            .map(
+              (item) => `
+            <div class="list-item">
+              <div class="list-item-main">
+                <div class="list-item-title">📖 ${escapeHTML(item.title)}</div>
+                <div class="list-item-sub">${formatDateTimeTR(item.completedAt)}</div>
+              </div>
+              <span class="badge badge-green">Tamamlandı ✓</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </section>
+    `;
+
+    return `
+      ${subTabs}
+      <section class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-badge">📖 ${escapeHTML(h.title)}</div>
+            <div class="hero-metric">${remainCount} <span style="font-size:0.95rem;font-weight:600;opacity:0.85;">cüz kaldı</span></div>
+            <div class="hero-sub">
+              ${remainCount === 0 ? '🎉 Tebrikler! 30 Cüz tamamlandı!' : `${doneCount} / 30 cüz okundu • Kalan ≈ ${formatNumber(remainPages)} sayfa`}
+            </div>
+          </div>
+          ${renderProgressRing(pct)}
+        </div>
+        <div class="hero-stats-row">
+          <div class="hero-stat">
+            <div class="hero-stat-val">${doneCount} / 30</div>
+            <div class="hero-stat-lbl">Okunan Cüz</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-val">${remainCount} Cüz</div>
+            <div class="hero-stat-lbl">Kalan Cüz</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-val">${formatNumber(h.completedCount)}</div>
+            <div class="hero-stat-lbl">Biten Hatim</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Cüz Takip Çizelgesi</h2>
+            <p class="card-subtitle">${eta.finished ? '✨ Hatim tamamlandı!' : `📅 Günde ${h.dailyJuzGoal} cüz ile: ${escapeHTML(eta.text)}`}</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" data-action="open-hatim-settings" type="button">⚙ Ayar</button>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:10px;">
+          ${
+            remainCount === 0
+              ? `<button class="btn btn-gold" data-action="complete-hatim" type="button">🎉 Hatmi Tamamla &amp; Yeni Başlat</button>`
+              : `<button class="btn btn-primary" data-action="check-next-juz" type="button">✓ Sıradaki Cüzü Tikle</button>`
+          }
+          <button class="btn btn-subtle" data-action="reset-hatim" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
+        </div>
+
+        <div class="segmented" style="margin-bottom:12px;">
+          <button class="seg-btn ${hatimFilter === 'all' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="all" type="button">Tümü (30)</button>
+          <button class="seg-btn ${hatimFilter === 'remaining' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="remaining" type="button">Kalanlar (${remainCount})</button>
+          <button class="seg-btn ${hatimFilter === 'done' ? 'active' : ''}" data-action="set-hatim-filter" data-filter="done" type="button">Okunan (${doneCount})</button>
+        </div>
+
+        ${
+          juzItems.length === 0
+            ? `<div class="empty-state">Bu filtrede gösterilecek cüz yok.</div>`
+            : `<div class="juz-grid">${juzItems.join('')}</div>`
+        }
+      </section>
+      ${historyHtml}
+    `;
+  }
+
+  // --- B) YASİN-İ ŞERİF TAKİBİ SEKME ---
+  if (kuranSubTab === 'yasin') {
+    const y = state.yasin;
+    const target = y.target || 41;
+    const checkedSet = new Set(y.checkedItems || []);
+    const doneCount = checkedSet.size;
+    const remainCount = Math.max(0, target - doneCount);
+    const pct = Math.min(100, Math.round((doneCount / Math.max(1, target)) * 100));
+    const eta = estimateFinishDate(remainCount, y.dailyGoal || 1);
+
+    const presets = [7, 11, 21, 41, 100]
+      .map(
+        (num) =>
+          `<button class="preset-btn ${target === num ? 'active' : ''}" data-action="set-yasin-preset" data-target="${num}" type="button">${num} Yasin</button>`
+      )
+      .join('');
+
+    const boxes = [];
+    for (let i = 1; i <= target; i++) {
+      const isDone = checkedSet.has(i);
+      boxes.push(`
+        <button class="yasin-box ${isDone ? 'checked' : ''}" data-action="toggle-yasin" data-num="${i}" type="button" aria-label="${i}. Yasin">
+          <span>${i}</span>
+          ${isDone ? '<span class="yasin-box-tick">✓</span>' : ''}
+        </button>
+      `);
+    }
+
+    const historyHtml =
+      (y.history || []).length === 0
+        ? ''
+        : `
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Tamamlanan Yasin Hedefleri</h2>
+            <p class="card-subtitle">Toplam ${formatNumber(y.completedRounds)} hedef tamamlandı</p>
+          </div>
+        </div>
+        <div class="list-stack">
+          ${y.history
+            .slice(0, 10)
+            .map(
+              (item) => `
+            <div class="list-item">
+              <div class="list-item-main">
+                <div class="list-item-title">✨ ${escapeHTML(item.title)} (${item.target} Yasin)</div>
+                <div class="list-item-sub">${formatDateTimeTR(item.completedAt)}</div>
+              </div>
+              <span class="badge badge-green">Tamamlandı ✓</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </section>
+    `;
+
+    return `
+      ${subTabs}
+      <section class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-badge">✨ ${escapeHTML(y.title)}</div>
+            <div class="hero-metric">${doneCount} / ${target} <span style="font-size:0.95rem;font-weight:600;opacity:0.85;">Yasin</span></div>
+            <div class="hero-sub">
+              ${remainCount === 0 ? '🎉 Hedeflenen tüm Yasinler okundu!' : `Olması gereken: ${target} • Kalan: ${remainCount} Yasin`}
+            </div>
+          </div>
+          ${renderProgressRing(pct)}
+        </div>
+        <div class="hero-stats-row">
+          <div class="hero-stat">
+            <div class="hero-stat-val">${doneCount}</div>
+            <div class="hero-stat-lbl">Okunan Yasin</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-val">${remainCount}</div>
+            <div class="hero-stat-lbl">Kalan Yasin</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-val">${formatNumber(y.totalAllTime)}</div>
+            <div class="hero-stat-lbl">Toplam Okunan</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Tahmini / Hedef Yasin Sayısı</h2>
+            <p class="card-subtitle">${eta.finished ? '✨ Hedef tamamlandı!' : `📅 Günde ${y.dailyGoal} Yasin ile: ${escapeHTML(eta.text)}`}</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" data-action="open-yasin-settings" type="button">⚙ Özel Hedef</button>
+        </div>
+
+        <div class="preset-row" style="margin-bottom:12px;">
+          ${presets}
+        </div>
+
+        <div class="btn-row" style="margin-bottom:14px;">
+          ${
+            remainCount === 0
+              ? `<button class="btn btn-gold" data-action="complete-yasin" type="button">🎉 Hedefi Tamamla &amp; Yeni Başlat</button>`
+              : `<button class="btn btn-primary" data-action="check-next-yasin" type="button">✓ +1 Yasin Okudum</button>`
+          }
+          <button class="btn btn-subtle" data-action="reset-yasin" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
+        </div>
+
+        <div class="yasin-grid">
+          ${boxes.join('')}
+        </div>
+        <p class="form-hint" style="margin:10px 0 0;text-align:center;">
+          Okuduğunuz her Yasin-i Şerif için kutulara dokunarak tikleyebilirsiniz.
+        </p>
+      </section>
+      ${historyHtml}
+    `;
+  }
+
+  // --- C) ZİKİRMATİK SEKME ---
   const activeId = state.zikir.activeId || 'tesbihat';
   const active = allZikirs.find((z) => z.id === activeId) || allZikirs[0];
   const count = state.zikir.counts[active.id] || 0;
@@ -630,7 +896,6 @@ export function renderZikir(state, allZikirs) {
   const today = getTodayStr();
   const todayTotal = state.zikir.dailyTotals[today] || 0;
 
-  // Tesbihat modunda 33'lük aşama gösterimi
   let displayTitle = active.title;
   let displayArabic = active.arabic;
   let phaseProgress = count % target;
@@ -671,6 +936,7 @@ export function renderZikir(state, allZikirs) {
     .join('');
 
   return `
+    ${subTabs}
     <div style="display:flex;align-items:center;gap:8px;">
       <div class="zikir-chips" style="flex:1;">
         ${chips}
@@ -998,6 +1264,42 @@ export function renderCityPickerModal(currentCity) {
       </select>
     </div>
     <button id="btn-save-city" class="btn btn-primary btn-block" type="button">Şehri Kaydet</button>
+  `;
+}
+
+export function renderHatimSettingsModal(hatim) {
+  return `
+    <div class="form-group">
+      <label class="form-label" for="hatim-title-input">Hatim Niyeti / Başlık</label>
+      <input id="hatim-title-input" class="form-input" type="text" maxlength="60" value="${escapeHTML(hatim.title)}" placeholder="Örn: Ramazan Hatmi, Aile Hatmi..." />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="hatim-daily-goal">Günlük Hedef (Cüz)</label>
+      <input id="hatim-daily-goal" class="form-input" type="number" min="1" max="30" value="${hatim.dailyJuzGoal || 1}" />
+      <span class="form-hint">Tahmini hatim bitiş tarihini hesaplamak için kullanılır.</span>
+    </div>
+    <button id="btn-save-hatim-settings" class="btn btn-primary btn-block" type="button">Ayarları Kaydet</button>
+  `;
+}
+
+export function renderYasinSettingsModal(yasin) {
+  return `
+    <div class="form-group">
+      <label class="form-label" for="yasin-title-input">Yasin Niyeti / Başlık</label>
+      <input id="yasin-title-input" class="form-input" type="text" maxlength="60" value="${escapeHTML(yasin.title)}" placeholder="Örn: 41 Yasin-i Şerif, Cuma Yasinleri..." />
+    </div>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label class="form-label" for="yasin-target-input">Olması Gereken (Hedef)</label>
+        <input id="yasin-target-input" class="form-input" type="number" min="1" max="500" value="${yasin.target || 41}" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="yasin-daily-input">Günlük Hedef</label>
+        <input id="yasin-daily-input" class="form-input" type="number" min="1" max="100" value="${yasin.dailyGoal || 1}" />
+      </div>
+    </div>
+    <span class="form-hint" style="margin-bottom:8px;">Tahmini bitiş tarihi günlük hedefinize göre otomatik hesaplanır.</span>
+    <button id="btn-save-yasin-settings" class="btn btn-primary btn-block" type="button">Yasin Hedefini Kaydet</button>
   `;
 }
 

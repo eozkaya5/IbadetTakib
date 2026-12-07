@@ -29,6 +29,22 @@ function createDefaultState() {
       dailyTotals: {},
       customList: []
     },
+    hatim: {
+      title: 'Kur’an-ı Kerim Hatmi',
+      checkedJuz: [], // [1, 2, ..., 30]
+      dailyJuzGoal: 1,
+      completedCount: 0,
+      history: [] // { id, title, completedAt }
+    },
+    yasin: {
+      title: '41 Yasin-i Şerif',
+      target: 41,
+      checkedItems: [], // [1, 2, ..., target]
+      dailyGoal: 1,
+      totalAllTime: 0,
+      completedRounds: 0,
+      history: [] // { id, title, target, completedAt }
+    },
     logs: [], // { id, category, action, detail, delta, timestamp }
     settings: {
       includeVitir: true,
@@ -80,6 +96,22 @@ class IbadetStore {
         totalAllTime: Math.max(0, Number(data?.zikir?.totalAllTime) || 0),
         dailyTotals: data?.zikir?.dailyTotals && typeof data.zikir.dailyTotals === 'object' ? data.zikir.dailyTotals : {},
         customList: Array.isArray(data?.zikir?.customList) ? data.zikir.customList : []
+      },
+      hatim: {
+        title: data?.hatim?.title || 'Kur’an-ı Kerim Hatmi',
+        checkedJuz: Array.isArray(data?.hatim?.checkedJuz) ? data.hatim.checkedJuz : [],
+        dailyJuzGoal: Math.max(1, Number(data?.hatim?.dailyJuzGoal) || 1),
+        completedCount: Math.max(0, Number(data?.hatim?.completedCount) || 0),
+        history: Array.isArray(data?.hatim?.history) ? data.hatim.history : []
+      },
+      yasin: {
+        title: data?.yasin?.title || '41 Yasin-i Şerif',
+        target: Math.max(1, Math.min(500, Number(data?.yasin?.target) || 41)),
+        checkedItems: Array.isArray(data?.yasin?.checkedItems) ? data.yasin.checkedItems : [],
+        dailyGoal: Math.max(1, Number(data?.yasin?.dailyGoal) || 1),
+        totalAllTime: Math.max(0, Number(data?.yasin?.totalAllTime) || 0),
+        completedRounds: Math.max(0, Number(data?.yasin?.completedRounds) || 0),
+        history: Array.isArray(data?.yasin?.history) ? data.yasin.history : []
       },
       logs: Array.isArray(data?.logs) ? data.logs.slice(0, MAX_LOGS) : [],
       settings: {
@@ -471,6 +503,143 @@ class IbadetStore {
     }
     this._notify();
     return true;
+  }
+
+  // --- HATİM (30 CÜZ) İŞLEMLERİ ---
+
+  toggleJuz(juzNum) {
+    const n = Number(juzNum);
+    if (n < 1 || n > 30) return false;
+    const arr = this.state.hatim.checkedJuz;
+    const idx = arr.indexOf(n);
+    this._pushUndo(`${n}. Cüz`);
+    let checked = false;
+    if (idx === -1) {
+      arr.push(n);
+      arr.sort((a, b) => a - b);
+      checked = true;
+      this._addLog('hatim', 'Cüz Okundu', `${n}. Cüz tamamlandı (${arr.length}/30)`, 0);
+    } else {
+      arr.splice(idx, 1);
+      checked = false;
+    }
+    this._notify();
+    return checked;
+  }
+
+  checkNextJuz() {
+    const set = new Set(this.state.hatim.checkedJuz);
+    for (let i = 1; i <= 30; i++) {
+      if (!set.has(i)) {
+        this.toggleJuz(i);
+        return i;
+      }
+    }
+    return null;
+  }
+
+  completeHatimAndRestart() {
+    this._pushUndo('Hatim tamamla');
+    this.state.hatim.completedCount += 1;
+    this.state.hatim.history.unshift({
+      id: `${Date.now()}`,
+      title: this.state.hatim.title || 'Kur’an-ı Kerim Hatmi',
+      completedAt: new Date().toISOString()
+    });
+    this.state.hatim.checkedJuz = [];
+    this._addLog('hatim', 'Hatim Tamamlandı', `${this.state.hatim.title} (Toplam: ${this.state.hatim.completedCount})`, 0);
+    this._notify();
+  }
+
+  updateHatimMeta({ title, dailyJuzGoal }) {
+    if (typeof title === 'string') {
+      this.state.hatim.title = title.trim() || 'Kur’an-ı Kerim Hatmi';
+    }
+    if (dailyJuzGoal !== undefined) {
+      this.state.hatim.dailyJuzGoal = Math.max(1, Math.min(30, Number(dailyJuzGoal) || 1));
+    }
+    this._notify();
+  }
+
+  resetHatimProgress() {
+    if (this.state.hatim.checkedJuz.length === 0) return;
+    this._pushUndo('Hatim sıfırla');
+    this.state.hatim.checkedJuz = [];
+    this._notify();
+  }
+
+  // --- YASİN-İ ŞERİF İŞLEMLERİ ---
+
+  toggleYasinItem(num) {
+    const n = Number(num);
+    const target = this.state.yasin.target || 41;
+    if (n < 1 || n > target) return false;
+    const arr = this.state.yasin.checkedItems;
+    const idx = arr.indexOf(n);
+    this._pushUndo(`${n}. Yasin`);
+    let checked = false;
+    if (idx === -1) {
+      arr.push(n);
+      arr.sort((a, b) => a - b);
+      this.state.yasin.totalAllTime = (this.state.yasin.totalAllTime || 0) + 1;
+      checked = true;
+      this._addLog('hatim', 'Yasin Okundu', `${n}. Yasin tamamlandı (${arr.length}/${target})`, 0);
+    } else {
+      arr.splice(idx, 1);
+      this.state.yasin.totalAllTime = Math.max(0, (this.state.yasin.totalAllTime || 0) - 1);
+      checked = false;
+    }
+    this._notify();
+    return checked;
+  }
+
+  checkNextYasin() {
+    const target = this.state.yasin.target || 41;
+    const set = new Set(this.state.yasin.checkedItems);
+    for (let i = 1; i <= target; i++) {
+      if (!set.has(i)) {
+        this.toggleYasinItem(i);
+        return i;
+      }
+    }
+    return null;
+  }
+
+  updateYasinConfig({ title, target, dailyGoal }) {
+    this._pushUndo('Yasin hedef güncelle');
+    if (typeof title === 'string') {
+      this.state.yasin.title = title.trim() || 'Yasin-i Şerif Takibi';
+    }
+    if (target !== undefined) {
+      const cleanTarget = Math.max(1, Math.min(500, Math.round(Number(target) || 41)));
+      this.state.yasin.target = cleanTarget;
+      this.state.yasin.checkedItems = this.state.yasin.checkedItems.filter((n) => n <= cleanTarget);
+    }
+    if (dailyGoal !== undefined) {
+      this.state.yasin.dailyGoal = Math.max(1, Math.min(100, Math.round(Number(dailyGoal) || 1)));
+    }
+    this._notify();
+  }
+
+  completeYasinAndRestart() {
+    this._pushUndo('Yasin hedefi tamamla');
+    this.state.yasin.completedRounds += 1;
+    this.state.yasin.history.unshift({
+      id: `${Date.now()}`,
+      title: this.state.yasin.title || 'Yasin-i Şerif',
+      target: this.state.yasin.target,
+      completedAt: new Date().toISOString()
+    });
+    this.state.yasin.checkedItems = [];
+    this._addLog('hatim', 'Yasin Hedefi Tamamlandı', `${this.state.yasin.title} (${this.state.yasin.target} Yasin)`, 0);
+    this._notify();
+  }
+
+  resetYasinProgress() {
+    if (this.state.yasin.checkedItems.length === 0) return;
+    this._pushUndo('Yasin sıfırla');
+    this.state.yasin.checkedItems = [];
+    this._notify();
   }
 
   // --- AYARLAR & YEDEKLEME ---

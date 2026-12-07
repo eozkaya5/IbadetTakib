@@ -23,6 +23,8 @@ import {
   renderZikir,
   renderMore,
   renderCityPickerModal,
+  renderHatimSettingsModal,
+  renderYasinSettingsModal,
   renderAddZikirModal,
   renderKazaCalcModal,
   renderPrayerAdjustModal,
@@ -35,7 +37,7 @@ const TAB_TITLES = {
   dashboard: 'İbadet Takip',
   namaz: 'Namaz',
   oruc: 'Oruç Takibi',
-  zikir: 'Zikirmatik',
+  zikir: 'Hatim, Yasin & Zikir',
   more: 'İstatistik & Ayarlar'
 };
 
@@ -43,6 +45,8 @@ const nowInit = new Date();
 const appState = {
   tab: 'dashboard',
   namazSubTab: 'matrix', // 'matrix' | 'kaza' | 'vakitler'
+  kuranSubTab: 'hatim', // 'hatim' | 'yasin' | 'zikir'
+  hatimFilter: 'all', // 'all' | 'remaining' | 'done'
   moreSubTab: 'stats', // 'stats' | 'holy' | 'settings'
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
@@ -161,7 +165,10 @@ function render() {
       });
       break;
     case 'zikir':
-      mainEl.innerHTML = renderZikir(state, store.getAllZikirs());
+      mainEl.innerHTML = renderZikir(state, store.getAllZikirs(), {
+        kuranSubTab: appState.kuranSubTab,
+        hatimFilter: appState.hatimFilter
+      });
       break;
     case 'more':
       mainEl.innerHTML = renderMore(state, summary, {
@@ -608,6 +615,124 @@ mainEl.addEventListener('click', (e) => {
         appState.calYear++;
       }
       render();
+      break;
+
+    case 'set-kuran-subtab':
+      appState.kuranSubTab = target.dataset.subtab;
+      render();
+      break;
+
+    case 'open-hatim-subtab':
+      appState.kuranSubTab = target.dataset.subtab || 'hatim';
+      setTab('zikir');
+      break;
+
+    case 'set-hatim-filter':
+      appState.hatimFilter = target.dataset.filter || 'all';
+      render();
+      break;
+
+    case 'toggle-juz': {
+      const juz = Number(target.dataset.juz);
+      const checked = store.toggleJuz(juz);
+      triggerHaptic(haptics, checked ? 16 : 8);
+      if (checked) {
+        const rem = 30 - store.state.hatim.checkedJuz.length;
+        showToast(rem === 0 ? '🎉 30. Cüz tamamlandı! Allah kabul etsin!' : `${juz}. Cüz tiklendi (${rem} cüz kaldı)`, true);
+      }
+      break;
+    }
+
+    case 'check-next-juz': {
+      const next = store.checkNextJuz();
+      if (next) {
+        triggerHaptic(haptics, 18);
+        const rem = 30 - store.state.hatim.checkedJuz.length;
+        showToast(rem === 0 ? '🎉 Hatim tamamlandı! Allah kabul etsin!' : `${next}. Cüz tiklendi (${rem} cüz kaldı)`, true);
+      }
+      break;
+    }
+
+    case 'complete-hatim':
+      store.completeHatimAndRestart();
+      triggerHaptic(haptics, 35);
+      showToast('🎉 Hatim kaydedildi ve yeni hatim başlatıldı!', true);
+      break;
+
+    case 'reset-hatim':
+      if (window.confirm('Mevcut hatim tikleri sıfırlansın mı?')) {
+        store.resetHatimProgress();
+        showToast('Hatim ilerlemesi sıfırlandı.', true);
+      }
+      break;
+
+    case 'open-hatim-settings':
+      openModal('Hatim Ayarları', renderHatimSettingsModal(store.state.hatim), () => {
+        document.getElementById('btn-save-hatim-settings').addEventListener('click', () => {
+          store.updateHatimMeta({
+            title: document.getElementById('hatim-title-input').value,
+            dailyJuzGoal: document.getElementById('hatim-daily-goal').value
+          });
+          closeModal();
+          showToast('Hatim ayarları güncellendi.');
+        });
+      });
+      break;
+
+    case 'set-yasin-preset': {
+      const targetNum = Number(target.dataset.target);
+      store.updateYasinConfig({ target: targetNum, title: `${targetNum} Yasin-i Şerif` });
+      triggerHaptic(haptics, 10);
+      showToast(`Yasin hedefi ${targetNum} olarak ayarlandı.`, true);
+      break;
+    }
+
+    case 'toggle-yasin': {
+      const num = Number(target.dataset.num);
+      const checked = store.toggleYasinItem(num);
+      triggerHaptic(haptics, checked ? 14 : 8);
+      if (checked) {
+        const rem = Math.max(0, store.state.yasin.target - store.state.yasin.checkedItems.length);
+        showToast(rem === 0 ? '🎉 Tüm Yasin hedefi tamamlandı!' : `${num}. Yasin tiklendi (${rem} kaldı)`, true);
+      }
+      break;
+    }
+
+    case 'check-next-yasin': {
+      const next = store.checkNextYasin();
+      if (next) {
+        triggerHaptic(haptics, 16);
+        const rem = Math.max(0, store.state.yasin.target - store.state.yasin.checkedItems.length);
+        showToast(rem === 0 ? '🎉 Tüm Yasin hedefi tamamlandı!' : `${next}. Yasin tiklendi (${rem} kaldı)`, true);
+      }
+      break;
+    }
+
+    case 'complete-yasin':
+      store.completeYasinAndRestart();
+      triggerHaptic(haptics, 35);
+      showToast('🎉 Yasin hedefi kaydedildi, yeni niyet başlatıldı!', true);
+      break;
+
+    case 'reset-yasin':
+      if (window.confirm('Mevcut Yasin tikleri sıfırlansın mı?')) {
+        store.resetYasinProgress();
+        showToast('Yasin ilerlemesi sıfırlandı.', true);
+      }
+      break;
+
+    case 'open-yasin-settings':
+      openModal('Yasin Hedef Ayarları', renderYasinSettingsModal(store.state.yasin), () => {
+        document.getElementById('btn-save-yasin-settings').addEventListener('click', () => {
+          store.updateYasinConfig({
+            title: document.getElementById('yasin-title-input').value,
+            target: document.getElementById('yasin-target-input').value,
+            dailyGoal: document.getElementById('yasin-daily-input').value
+          });
+          closeModal();
+          showToast('Yasin hedefi güncellendi.');
+        });
+      });
       break;
 
     case 'select-zikir':
