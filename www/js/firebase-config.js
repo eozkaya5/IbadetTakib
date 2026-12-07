@@ -4,12 +4,13 @@
 // gerçek zamanlı bulut yedekleme (Firestore) otomatik olarak aktif olur.
 
 export const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: ''
+  apiKey: 'AIzaSyBje0qD3DlU3m78PjFfXFIDu1ATplotcUE',
+  authDomain: 'ibadet-takip-18556.firebaseapp.com',
+  projectId: 'ibadet-takip-18556',
+  storageBucket: 'ibadet-takip-18556.firebasestorage.app',
+  messagingSenderId: '83629184088',
+  appId: '1:83629184088:web:187e5048be02c0ab9ae62d',
+  measurementId: 'G-X9CKPR0BVS'
 };
 
 const CUSTOM_CFG_KEY = 'ibadet_takip_firebase_cfg_v1';
