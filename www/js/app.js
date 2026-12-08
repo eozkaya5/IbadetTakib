@@ -19,7 +19,7 @@ import {
   isIOSDevice,
   isStandaloneMode
 } from './utils.js';
-import { getNextPrayerCountdown } from './prayerTimes.js';
+import { getNextPrayerCountdown, findNearestCity } from './prayerTimes.js';
 import { GUIDE_PRAYERS, getSurahAudioUrl, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
 import {
   requestReminderPermission,
@@ -463,12 +463,40 @@ window.addEventListener('appinstalled', () => {
   render();
 });
 
+// Otomatik Şehir Algılama (GPS -> En Yakın İl)
+function detectUserCity(silent = false) {
+  if (!('geolocation' in navigator)) {
+    if (!silent) showToast('Tarayıcınız konum algılamayı desteklemiyor.');
+    return;
+  }
+  if (!silent) showToast('📍 Konumunuz algılanıyor...');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const city = findNearestCity(pos.coords.latitude, pos.coords.longitude);
+      if (city) {
+        store.updateSettings({ city: city.name, cityAutoDetected: true });
+        if (!silent || city.name !== 'İstanbul') {
+          showToast(`📍 Şehir otomatik algılandı: ${city.name}`);
+        }
+      }
+    },
+    () => {
+      if (!silent) showToast('Konum izni verilmedi; şehri listeden manuel seçebilirsiniz.');
+    },
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }
+  );
+}
+
 // Şehir Seçici Modalı
 function openCityPicker() {
   openModal('Şehir Seçimi', renderCityPickerModal(store.state.settings.city), () => {
+    document.getElementById('btn-detect-city-modal').addEventListener('click', () => {
+      closeModal();
+      detectUserCity(false);
+    });
     document.getElementById('btn-save-city').addEventListener('click', () => {
       const city = document.getElementById('modal-city-select').value;
-      store.updateSettings({ city });
+      store.updateSettings({ city, cityAutoDetected: true });
       closeModal();
       showToast(`Namaz vakitleri ${city} için güncellendi.`);
     });
@@ -837,6 +865,10 @@ mainEl.addEventListener('click', (e) => {
 
     case 'open-city-picker':
       openCityPicker();
+      break;
+
+    case 'detect-city':
+      detectUserCity(false);
       break;
 
     case 'next-quote':
@@ -1476,3 +1508,8 @@ if ('serviceWorker' in navigator) {
 
 // İlk Başlatma
 render();
+
+// İlk açılışta henüz şehir seçilmediyse otomatik konum algılamayı dene
+if (!store.state.settings.cityAutoDetected) {
+  detectUserCity(true);
+}

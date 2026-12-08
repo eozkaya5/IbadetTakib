@@ -153,6 +153,27 @@ export function getCityByName(name) {
 }
 
 /**
+ * Verilen enlem/boylam koordinatına en yakın Türkiye ilini bulur (Haversine, %100 çevrimdışı).
+ */
+export function findNearestCity(lat, lng) {
+  let nearest = TURKEY_CITIES[0];
+  let bestDist = Infinity;
+  for (const c of TURKEY_CITIES) {
+    const dLat = (c.lat - lat) * D2R;
+    const dLng = (c.lng - lng) * D2R;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat * D2R) * Math.cos(c.lat * D2R) * Math.sin(dLng / 2) ** 2;
+    const dist = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = c;
+    }
+  }
+  return nearest;
+}
+
+/**
  * Belirtilen tarih ve şehir için 6 namaz vaktini (İmsak, Güneş, Öğle, İkindi, Akşam, Yatsı) hesaplar.
  * Diyanet açıları: Fecr 18°, Yatsı 17°, İkindi standart (1x gölge), Türkiye UTC+3.
  */

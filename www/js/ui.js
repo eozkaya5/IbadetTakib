@@ -1498,9 +1498,12 @@ export function renderSettings(state, authState) {
           <strong>Namaz Vakitleri Şehri</strong>
           <span>81 il için çevrimdışı ezan vakitleri</span>
         </div>
-        <select class="form-select" style="width:140px;" data-setting="city">
-          ${cityOptions}
-        </select>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="icon-btn" data-action="detect-city" title="Konumumu Otomatik Bul" aria-label="Konumumu Bul" type="button">🎯</button>
+          <select class="form-select" style="width:128px;" data-setting="city">
+            ${cityOptions}
+          </select>
+        </div>
       </div>
 
       <div class="setting-row">
@@ -1734,8 +1737,11 @@ export function renderCityPickerModal(currentCity) {
     (c) => `<option value="${escapeHTML(c.name)}" ${c.name === currentCity ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
   ).join('');
   return `
+    <button id="btn-detect-city-modal" class="btn btn-soft btn-block" style="margin-bottom:10px;" type="button">
+      🎯 Konumumu Otomatik Algıla
+    </button>
     <div class="form-group">
-      <label class="form-label" for="modal-city-select">Şehir Seçin (81 İl)</label>
+      <label class="form-label" for="modal-city-select">veya Manuel Şehir Seçin (81 İl)</label>
       <select id="modal-city-select" class="form-select">
         ${options}
       </select>
