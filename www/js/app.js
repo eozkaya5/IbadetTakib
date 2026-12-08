@@ -356,21 +356,6 @@ function openAuthModal(initialMode = 'login') {
     const inlineFb = document.getElementById('btn-inline-fb-setup');
     if (inlineFb) inlineFb.addEventListener('click', openFirebaseSetup);
 
-    document.getElementById('btn-google-signin').addEventListener('click', async () => {
-      errBox.classList.add('hidden');
-      try {
-        await auth.signInWithGoogle();
-        closeModal();
-        showToast('Google hesabınızla giriş yapıldı ✓');
-      } catch (err) {
-        if (err?.code === 'FIREBASE_NOT_CONFIGURED') {
-          openFirebaseSetup();
-        } else {
-          showErr(err?.message || 'Google ile giriş başarısız oldu.');
-        }
-      }
-    });
-
     submitBtn.addEventListener('click', async () => {
       errBox.classList.add('hidden');
       const name = document.getElementById('auth-name')?.value || '';
