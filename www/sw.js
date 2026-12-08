@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v2.0.6';
+﻿const CACHE_NAME = 'ibadet-takip-v2.0.7';
 const ASSETS = [
   './',
   './index.html',
@@ -68,7 +68,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Kod dosyaları (HTML/JS/CSS) için önce ağ, çevrimdışıysa önbellek
+  // Kod dosyalarÄ± (HTML/JS/CSS) iÃ§in Ã¶nce aÄŸ, Ã§evrimdÄ±ÅŸÄ±ysa Ã¶nbellek
   const isCode = /\.(html|js|css|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/');
   if (isCode) {
     event.respondWith(
@@ -85,7 +85,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Medya (PNG/MP3) için önce önbellek
+  // Medya (PNG/MP3) iÃ§in Ã¶nce Ã¶nbellek
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
@@ -99,3 +99,4 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
