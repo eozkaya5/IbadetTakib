@@ -30,5 +30,31 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Namaz Vakitleri",
+      "short_name": "Vakitler",
+      "url": "./index.html?tab=vakitler",
+      "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
+    },
+    {
+      "name": "Hoca ile Namaz Kıl",
+      "short_name": "Hoca",
+      "url": "./index.html?tab=hoca",
+      "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
+    },
+    {
+      "name": "Araç Takımı & Duvar Kağıdı",
+      "short_name": "Duvar Kağıdı",
+      "url": "./index.html?tab=widgets",
+      "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
+    },
+    {
+      "name": "Hatim & Yasin",
+      "short_name": "Hatim",
+      "url": "./index.html?tab=hatim",
+      "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
+    }
   ]
 }

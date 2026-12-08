@@ -25,8 +25,11 @@ import {
   requestReminderPermission,
   sendSweetNotification,
   checkAndFirePrayerReminder,
-  buildSampleSweetReminder
+  buildSampleSweetReminder,
+  updateLockScreenPrayerBar,
+  clearLockScreenPrayerBar
 } from './reminders.js';
+import { generateLockScreenWallpaper } from './widgetStudio.js';
 import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
@@ -64,7 +67,13 @@ const appState = {
   namazSubTab: 'matrix', // 'matrix' | 'kaza' | 'vakitler'
   kuranSubTab: 'hatim', // 'hatim' | 'yasin' | 'zikir'
   hatimFilter: 'all', // 'all' | 'remaining' | 'done'
-  moreSubTab: 'stats', // 'stats' | 'holy' | 'settings'
+  moreSubTab: 'stats', // 'stats' | 'holy' | 'widgets' | 'settings'
+  widget: {
+    themeId: 'navy',
+    customImageUrl: null,
+    showAllTimes: true,
+    generating: false
+  },
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
   dashboardDate: getTodayStr(),
@@ -104,6 +113,11 @@ const toastEl = document.getElementById('toast');
 const toastTextEl = document.getElementById('toast-text');
 const toastUndoBtn = document.getElementById('toast-undo');
 const importInput = document.getElementById('import-file-input');
+const widgetBgInput = document.createElement('input');
+widgetBgInput.type = 'file';
+widgetBgInput.accept = 'image/*';
+widgetBgInput.className = 'hidden';
+document.body.appendChild(widgetBgInput);
 
 // Tema Uygulama
 function applyTheme(theme) {
@@ -218,7 +232,8 @@ function render() {
     case 'more':
       mainEl.innerHTML = renderMore(state, summary, {
         moreSubTab: appState.moreSubTab,
-        authState: auth
+        authState: auth,
+        widgetState: appState.widget
       });
       break;
   }
@@ -231,6 +246,9 @@ setInterval(() => {
   if (now.getMinutes() !== lastReminderCheckMin) {
     lastReminderCheckMin = now.getMinutes();
     checkAndFirePrayerReminder(store.state.settings);
+    if (store.state.settings.lockScreenBar) {
+      updateLockScreenPrayerBar(store.state.settings, store.getSummary());
+    }
   }
   const cdEl = document.getElementById('live-countdown');
   if (!cdEl) return;
@@ -935,6 +953,63 @@ mainEl.addEventListener('click', (e) => {
       render();
       break;
 
+    case 'open-widget-studio':
+      appState.moreSubTab = 'widgets';
+      setTab('more');
+      break;
+
+    case 'set-widget-theme':
+      appState.widget.themeId = target.dataset.themeId || 'navy';
+      appState.widget.customImageUrl = null;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'upload-widget-bg':
+      widgetBgInput.value = '';
+      widgetBgInput.click();
+      break;
+
+    case 'clear-widget-bg':
+      appState.widget.customImageUrl = null;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'download-lock-wallpaper': {
+      if (appState.widget.generating) break;
+      appState.widget.generating = true;
+      render();
+      generateLockScreenWallpaper({
+        settings: store.state.settings,
+        summary: store.getSummary(),
+        themeId: appState.widget.themeId,
+        customImageUrl: appState.widget.customImageUrl,
+        showAllTimes: appState.widget.showAllTimes !== false
+      })
+        .then((blob) => {
+          if (!blob) throw new Error('Görsel oluşturulamadı.');
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `ibadet-takip-kilit-ekrani-${getTodayStr()}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          triggerHaptic(haptics, 20);
+          showToast('📱 1170×2532 Kilit ekranı duvar kağıdı indirildi!');
+        })
+        .catch((err) => {
+          showToast(err?.message || 'Duvar kağıdı oluşturulamadı.');
+        })
+        .finally(() => {
+          appState.widget.generating = false;
+          render();
+        });
+      break;
+    }
+
     case 'open-city-picker':
       openCityPicker();
       break;
@@ -1523,6 +1598,11 @@ mainEl.addEventListener('change', (e) => {
     render();
     return;
   }
+  if (el.dataset?.widgetOpt === 'showAllTimes') {
+    appState.widget.showAllTimes = el.checked;
+    render();
+    return;
+  }
   const setting = el.dataset?.setting;
   if (!setting) return;
 
@@ -1530,6 +1610,21 @@ mainEl.addEventListener('change', (e) => {
     store.updateSettings({ [setting]: el.checked });
     if (setting === 'remindersEnabled') {
       showToast(el.checked ? '🔔 Namaz hatırlatıcısı açıldı!' : '🔕 Namaz hatırlatıcısı kapatıldı.');
+    } else if (setting === 'lockScreenBar') {
+      if (el.checked) {
+        requestReminderPermission().then(async (perm) => {
+          if (perm === 'granted') {
+            await updateLockScreenPrayerBar(store.state.settings, store.getSummary());
+            showToast('📌 Kilit ekranı sabit vakit çubuğu açıldı!');
+          } else {
+            store.updateSettings({ lockScreenBar: false });
+            showToast('Sabit çubuk için tarayıcı bildirim izni gerekir.');
+          }
+        });
+      } else {
+        clearLockScreenPrayerBar();
+        showToast('Kilit ekranı vakit çubuğu kapatıldı.');
+      }
     }
   } else if (el.tagName === 'SELECT') {
     const val = setting === 'reminderMinutes' ? Number(el.value) || 15 : el.value;
@@ -1538,6 +1633,24 @@ mainEl.addEventListener('change', (e) => {
     const val = Math.max(1, Math.min(60, Number(el.value) || 6));
     store.updateSettings({ [setting]: val });
   }
+});
+
+// Kilit Ekranı Duvar Kağıdı Arka Plan Seçimi
+widgetBgInput.addEventListener('change', () => {
+  const file = widgetBgInput.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (typeof reader.result === 'string') {
+      appState.widget.customImageUrl = reader.result;
+      render();
+      showToast('Arka plan fotoğrafı uygulandı ✓');
+    }
+  };
+  reader.onerror = () => {
+    showToast('Fotoğraf yüklenemedi.');
+  };
+  reader.readAsDataURL(file);
 });
 
 // JSON Yedek Geri Yükleme
@@ -1578,8 +1691,30 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// PWA Kısayol Bağlantısı (?tab=vakitler|hoca|widgets|hatim)
+const urlTab = new URLSearchParams(window.location.search).get('tab');
+if (urlTab === 'vakitler') {
+  appState.tab = 'namaz';
+  appState.namazSubTab = 'vakitler';
+} else if (urlTab === 'hoca') {
+  appState.tab = 'namaz';
+  appState.namazSubTab = 'guide';
+} else if (urlTab === 'widgets') {
+  appState.tab = 'more';
+  appState.moreSubTab = 'widgets';
+} else if (urlTab === 'hatim') {
+  appState.tab = 'zikir';
+  appState.kuranSubTab = 'hatim';
+} else if (urlTab && TAB_TITLES[urlTab]) {
+  appState.tab = urlTab;
+}
+
 // İlk Başlatma
 render();
+
+if (store.state.settings.lockScreenBar) {
+  updateLockScreenPrayerBar(store.state.settings, store.getSummary());
+}
 
 // İlk açılışta henüz şehir seçilmediyse otomatik konum algılamayı dene
 if (!store.state.settings.cityAutoDetected) {

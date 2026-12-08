@@ -222,8 +222,8 @@ export function checkAndFirePrayerReminder(settings) {
 /**
  * Kullanıcının hemen görebilmesi için sıradaki vakte göre sade, net örnek bildirim üretir.
  */
-export function buildSampleSweetReminder(cityName) {
-  const info = getNextPrayerCountdown(new Date(), cityName);
+export function buildSampleSweetReminder(cityName, districtName = '', customCoords = null) {
+  const info = getNextPrayerCountdown(new Date(), cityName, districtName, customCoords);
   const [hh, mm] = info.countdownStr.split(':').map(Number);
   const minsLeft = Math.max(1, hh * 60 + mm);
   const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
@@ -231,4 +231,57 @@ export function buildSampleSweetReminder(cityName) {
     title: `${pack.icon} ${info.next.label} Vakti (${info.next.timeStr})`,
     body: `${formatDurationTR(minsLeft)} kaldı.`
   };
+}
+
+/**
+ * Android Kilit Ekranı Sabit Vakit Çubuğu (sessiz canlı bildirim widget'ı).
+ */
+export async function updateLockScreenPrayerBar(settings, summary) {
+  if (!settings?.lockScreenBar) return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+  const info = getNextPrayerCountdown(new Date(), settings.city, settings.district, settings.customCoords);
+  const [hh, mm] = info.countdownStr.split(':').map(Number);
+  const minsLeft = Math.max(1, hh * 60 + mm);
+  const doneStr = summary ? ` • Bugün ${summary.todayDoneCount}/${summary.activeCount}` : '';
+  const title = `${info.locationLabel} • ${info.next.label} ${info.next.timeStr}`;
+  const body = `${formatDurationTR(minsLeft)} kaldı${doneStr}`;
+
+  const options = {
+    body,
+    icon: './icons/icon-512-circle.png?v=4',
+    badge: './icons/badge-96.png?v=4',
+    tag: 'ibadet-takip-lockbar',
+    silent: true,
+    requireInteraction: true,
+    renotify: false
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, options);
+        return true;
+      }
+    }
+    new Notification(title, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearLockScreenPrayerBar() {
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.getNotifications) {
+        const list = await reg.getNotifications({ tag: 'ibadet-takip-lockbar' });
+        list.forEach((n) => n.close());
+      }
+    }
+  } catch {
+    // sessiz geç
+  }
 }

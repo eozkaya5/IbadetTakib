@@ -67,7 +67,8 @@ function createDefaultState() {
       guideReciter: 'maher',
       guideMuted: false,
       remindersEnabled: true,
-      reminderMinutes: 15
+      reminderMinutes: 15,
+      lockScreenBar: false
     }
   };
 }
