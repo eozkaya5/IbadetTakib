@@ -1640,7 +1640,10 @@ export function renderAuthModal(mode = 'login', isCloudReady = false) {
     </div>
 
     <div class="form-group">
-      <label class="form-label" for="auth-password">Şifre</label>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <label class="form-label" for="auth-password">Şifre</label>
+        <button id="btn-toggle-pass" style="border:none;background:none;color:var(--text-muted);font-size:0.75rem;font-weight:650;cursor:pointer;padding:0;" type="button">Göster</button>
+      </div>
       <input id="auth-password" class="form-input" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="En az 6 karakter" />
     </div>
 
@@ -1648,12 +1651,16 @@ export function renderAuthModal(mode = 'login', isCloudReady = false) {
       ${isReg ? 'Hesap Oluştur' : 'Giriş Yap'}
     </button>
 
-    <div style="text-align:center;margin-top:6px;">
+    <div id="auth-forgot-wrap" style="text-align:center;margin-top:8px;${isReg ? 'display:none;' : ''}">
+      <button id="btn-auth-forgot" style="border:none;background:none;color:var(--gold);font-size:0.78rem;font-weight:700;cursor:pointer;" type="button">Şifremi Unuttum</button>
+    </div>
+
+    <div style="text-align:center;margin-top:4px;">
       <span class="form-hint">
         ${
           isCloudReady
-            ? '☁️ Bulut senkronizasyonu aktif — verileriniz hesabınıza otomatik yedeklenir.'
-            : '💾 Şu an yerel hesap modunda. Google ile bulut senkronizasyonu için <button id="btn-inline-fb-setup" style="border:none;background:none;color:var(--gold);font-weight:700;cursor:pointer;padding:0;" type="button">Firebase bağlayın</button>.'
+            ? '☁️ Verileriniz hesabınıza otomatik olarak yedeklenir.'
+            : '💾 Verileriniz cihazınızda güvenle saklanır.'
         }
       </span>
     </div>

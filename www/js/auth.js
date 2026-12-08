@@ -1,4 +1,4 @@
-// Profesyonel Kimlik Doğrulama (Google ile Giriş + E-posta/Şifre) ve Bulut/Yerel Senkronizasyon
+// Kimlik Doğrulama (E-posta/Şifre) ve Bulut/Yerel Senkronizasyon
 
 import { getFirebaseConfig } from './firebase-config.js';
 
@@ -28,18 +28,43 @@ function saveLocalAccounts(map) {
   localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(map));
 }
 
+function friendlyAuthError(err) {
+  const code = err?.code || '';
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Geçerli bir e-posta adresi girin.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'E-posta veya şifre hatalı. Henüz hesabınız yoksa "Hesap Oluştur" sekmesinden kayıt olun.';
+    case 'auth/email-already-in-use':
+      return 'Bu e-posta adresi zaten kayıtlı. "Giriş Yap" sekmesinden giriş yapabilirsiniz.';
+    case 'auth/weak-password':
+      return 'Şifre en az 6 karakter olmalıdır.';
+    case 'auth/too-many-requests':
+      return 'Çok fazla deneme yapıldı. Lütfen birkaç dakika bekleyip tekrar deneyin.';
+    case 'auth/network-request-failed':
+      return 'İnternet bağlantısı kurulamadı.';
+    case 'auth/configuration-not-found':
+    case 'auth/operation-not-allowed':
+      return 'Bulut girişi henüz aktif değil; yerel hesap kullanılıyor.';
+    default:
+      return err?.message || 'Giriş işlemi tamamlanamadı.';
+  }
+}
+
 class AuthService {
   constructor() {
-    this.user = null; // { uid, name, email, photoURL, provider: 'google' | 'password' | 'local', isCloud: boolean }
+    this.user = null; // { uid, name, email, photoURL, provider: 'password' | 'local', isCloud: boolean }
     this.isCloudReady = false;
     this.lastSyncedAt = null;
     this.syncStatus = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
     this.listeners = new Set();
 
-    // Firebase runtime refs
     this._fbAuth = null;
     this._fbDb = null;
     this._fbMod = null;
+    this._initPromise = null;
     this._syncDebounce = null;
   }
 
@@ -52,10 +77,14 @@ class AuthService {
     for (const fn of this.listeners) fn(this);
   }
 
-  async init(onCloudDataLoaded) {
+  init(onCloudDataLoaded) {
     this._onCloudDataLoaded = onCloudDataLoaded;
-    const cfg = getFirebaseConfig();
+    this._initPromise = this._doInit();
+    return this._initPromise;
+  }
 
+  async _doInit() {
+    const cfg = getFirebaseConfig();
     if (cfg) {
       try {
         const [appMod, authMod, fsMod] = await Promise.all([
@@ -77,7 +106,7 @@ class AuthService {
               name: fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Kullanıcı'),
               email: fbUser.email || '',
               photoURL: fbUser.photoURL || '',
-              provider: fbUser.providerData?.[0]?.providerId === 'google.com' ? 'google' : 'password',
+              provider: 'password',
               isCloud: true
             };
             this._notify();
@@ -102,77 +131,27 @@ class AuthService {
   _restoreLocalSession() {
     try {
       const raw = localStorage.getItem(LOCAL_SESSION_KEY);
-      if (raw) {
-        this.user = JSON.parse(raw);
-      } else {
-        this.user = null;
-      }
+      this.user = raw ? JSON.parse(raw) : null;
     } catch {
       this.user = null;
     }
   }
 
-  // --- GOOGLE İLE GİRİŞ ---
-  async signInWithGoogle() {
-    if (!this.isCloudReady || !this._fbAuth || !this._fbMod) {
-      const err = new Error('FIREBASE_NOT_CONFIGURED');
-      err.code = 'FIREBASE_NOT_CONFIGURED';
-      throw err;
-    }
-    const { authMod } = this._fbMod;
-    const provider = new authMod.GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    try {
-      await authMod.signInWithPopup(this._fbAuth, provider);
-    } catch (e) {
-      if (e?.code === 'auth/popup-blocked') {
-        await authMod.signInWithRedirect(this._fbAuth, provider);
-      } else {
-        throw e;
-      }
-    }
-  }
-
-  // --- E-POSTA & ŞİFRE İLE HESAP OLUŞTUR ---
-  async registerWithEmail({ name, email, password }) {
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const cleanName = (name || '').trim() || cleanEmail.split('@')[0];
-    if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Geçerli bir e-posta adresi girin.');
-    if (!password || password.length < 6) throw new Error('Şifre en az 6 karakter olmalıdır.');
-
-    if (this.isCloudReady && this._fbAuth && this._fbMod) {
-      const { authMod } = this._fbMod;
-      const cred = await authMod.createUserWithEmailAndPassword(this._fbAuth, cleanEmail, password);
-      if (cleanName) {
-        await authMod.updateProfile(cred.user, { displayName: cleanName });
-      }
-      this.user = {
-        uid: cred.user.uid,
-        name: cleanName,
-        email: cleanEmail,
-        photoURL: '',
-        provider: 'password',
-        isCloud: true
-      };
-      this._notify();
-      return this.user;
-    }
-
-    // Yerel hesap oluşturma
+  async _registerLocal({ name, email, password }) {
     const accounts = loadLocalAccounts();
-    if (accounts[cleanEmail]) {
-      throw new Error('Bu e-posta adresiyle kayıtlı bir hesap zaten var.');
+    if (accounts[email]) {
+      throw new Error('Bu e-posta adresiyle kayıtlı bir hesap zaten var. "Giriş Yap" sekmesini deneyin.');
     }
     const passHash = await hashPassword(password);
     const newUser = {
       uid: `local_${Date.now()}`,
-      name: cleanName,
-      email: cleanEmail,
+      name,
+      email,
       photoURL: '',
       provider: 'local',
       isCloud: false
     };
-    accounts[cleanEmail] = { ...newUser, passHash, createdAt: new Date().toISOString() };
+    accounts[email] = { ...newUser, passHash, createdAt: new Date().toISOString() };
     saveLocalAccounts(accounts);
     localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(newUser));
     this.user = newUser;
@@ -180,23 +159,16 @@ class AuthService {
     return newUser;
   }
 
-  // --- E-POSTA & ŞİFRE İLE GİRİŞ ---
-  async loginWithEmail({ email, password }) {
-    const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail || !password) throw new Error('E-posta ve şifre gereklidir.');
-
-    if (this.isCloudReady && this._fbAuth && this._fbMod) {
-      const { authMod } = this._fbMod;
-      await authMod.signInWithEmailAndPassword(this._fbAuth, cleanEmail, password);
-      return this.user;
-    }
-
+  async _loginLocal({ email, password }) {
     const accounts = loadLocalAccounts();
-    const acc = accounts[cleanEmail];
-    if (!acc) throw new Error('Bu e-posta ile kayıtlı hesap bulunamadı.');
+    const acc = accounts[email];
+    if (!acc) {
+      throw new Error('Bu e-posta ile kayıtlı hesap bulunamadı. "Hesap Oluştur" sekmesinden kayıt olabilirsiniz.');
+    }
     const passHash = await hashPassword(password);
-    if (acc.passHash !== passHash) throw new Error('Şifre hatalı.');
-
+    if (acc.passHash !== passHash) {
+      throw new Error('Şifre hatalı.');
+    }
     const sessionUser = {
       uid: acc.uid,
       name: acc.name,
@@ -211,10 +183,137 @@ class AuthService {
     return sessionUser;
   }
 
+  // --- E-POSTA & ŞİFRE İLE HESAP OLUŞTUR ---
+  async registerWithEmail({ name, email, password }) {
+    if (this._initPromise) await this._initPromise;
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (name || '').trim() || cleanEmail.split('@')[0];
+    if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Geçerli bir e-posta adresi girin.');
+    if (!password || password.length < 6) throw new Error('Şifre en az 6 karakter olmalıdır.');
+
+    if (this.isCloudReady && this._fbAuth && this._fbMod) {
+      try {
+        const { authMod } = this._fbMod;
+        const cred = await authMod.createUserWithEmailAndPassword(this._fbAuth, cleanEmail, password);
+        if (cleanName) {
+          await authMod.updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+        }
+        this.user = {
+          uid: cred.user.uid,
+          name: cleanName,
+          email: cleanEmail,
+          photoURL: '',
+          provider: 'password',
+          isCloud: true
+        };
+        this._notify();
+        return this.user;
+      } catch (err) {
+        const code = err?.code || '';
+        // Firebase Console'da E-posta/Şifre henüz açılmamışsa veya internet yoksa yerel hesaba geç
+        if (
+          code === 'auth/configuration-not-found' ||
+          code === 'auth/operation-not-allowed' ||
+          code === 'auth/network-request-failed'
+        ) {
+          return this._registerLocal({ name: cleanName, email: cleanEmail, password });
+        }
+        throw new Error(friendlyAuthError(err));
+      }
+    }
+
+    return this._registerLocal({ name: cleanName, email: cleanEmail, password });
+  }
+
+  // --- E-POSTA & ŞİFRE İLE GİRİŞ ---
+  async loginWithEmail({ email, password }) {
+    if (this._initPromise) await this._initPromise;
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Geçerli bir e-posta adresi girin.');
+    if (!password) throw new Error('Lütfen şifrenizi girin.');
+
+    if (this.isCloudReady && this._fbAuth && this._fbMod) {
+      try {
+        const { authMod } = this._fbMod;
+        const cred = await authMod.signInWithEmailAndPassword(this._fbAuth, cleanEmail, password);
+        this.user = {
+          uid: cred.user.uid,
+          name: cred.user.displayName || cleanEmail.split('@')[0],
+          email: cred.user.email || cleanEmail,
+          photoURL: cred.user.photoURL || '',
+          provider: 'password',
+          isCloud: true
+        };
+        this._notify();
+        return this.user;
+      } catch (err) {
+        const code = err?.code || '';
+        // Yerel hesap daha önce oluşturulmuşsa kontrol et
+        const localAcc = loadLocalAccounts()[cleanEmail];
+        if (localAcc) {
+          const passHash = await hashPassword(password);
+          if (localAcc.passHash === passHash) {
+            // Bulut sağlayıcısı açıksa sessizce buluta taşımayı dene
+            if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+              try {
+                const { authMod } = this._fbMod;
+                const cred = await authMod.createUserWithEmailAndPassword(this._fbAuth, cleanEmail, password);
+                if (localAcc.name) {
+                  await authMod.updateProfile(cred.user, { displayName: localAcc.name }).catch(() => {});
+                }
+                this.user = {
+                  uid: cred.user.uid,
+                  name: localAcc.name || cleanEmail.split('@')[0],
+                  email: cleanEmail,
+                  photoURL: '',
+                  provider: 'password',
+                  isCloud: true
+                };
+                this._notify();
+                return this.user;
+              } catch {
+                // Taşıma yapılamazsa yerel oturumla giriş yap
+              }
+            }
+            return this._loginLocal({ email: cleanEmail, password });
+          }
+        }
+        if (
+          code === 'auth/configuration-not-found' ||
+          code === 'auth/operation-not-allowed' ||
+          code === 'auth/network-request-failed'
+        ) {
+          return this._loginLocal({ email: cleanEmail, password });
+        }
+        throw new Error(friendlyAuthError(err));
+      }
+    }
+
+    return this._loginLocal({ email: cleanEmail, password });
+  }
+
+  // --- ŞİFRE SIFIRLAMA ---
+  async resetPassword(email) {
+    if (this._initPromise) await this._initPromise;
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Şifre sıfırlama bağlantısı için önce e-posta adresinizi yazın.');
+    }
+    if (this.isCloudReady && this._fbAuth && this._fbMod) {
+      try {
+        await this._fbMod.authMod.sendPasswordResetEmail(this._fbAuth, cleanEmail);
+        return true;
+      } catch (err) {
+        throw new Error(friendlyAuthError(err));
+      }
+    }
+    throw new Error('Yerel hesaplarda şifre sıfırlama için bulut bağlantısı gerekir.');
+  }
+
   // --- ÇIKIŞ YAP ---
   async logout() {
     if (this.isCloudReady && this._fbAuth && this._fbMod) {
-      await this._fbMod.authMod.signOut(this._fbAuth);
+      await this._fbMod.authMod.signOut(this._fbAuth).catch(() => {});
     }
     localStorage.removeItem(LOCAL_SESSION_KEY);
     this.user = null;

@@ -336,7 +336,11 @@ function openAuthModal(initialMode = 'login') {
   openModal('Hesap & Giriş', renderAuthModal(mode, auth.isCloudReady), () => {
     const errBox = document.getElementById('auth-error-box');
     const nameGroup = document.getElementById('auth-name-group');
+    const forgotWrap = document.getElementById('auth-forgot-wrap');
     const submitBtn = document.getElementById('btn-auth-submit');
+    const emailInput = document.getElementById('auth-email');
+    const passInput = document.getElementById('auth-password');
+    const togglePassBtn = document.getElementById('btn-toggle-pass');
 
     const showErr = (msg) => {
       errBox.textContent = msg;
@@ -348,19 +352,40 @@ function openAuthModal(initialMode = 'login') {
         mode = btn.dataset.authTab;
         modalBodyEl.querySelectorAll('[data-auth-tab]').forEach((b) => b.classList.toggle('active', b === btn));
         nameGroup.classList.toggle('hidden', mode !== 'register');
+        if (forgotWrap) forgotWrap.style.display = mode === 'register' ? 'none' : '';
         submitBtn.textContent = mode === 'register' ? 'Hesap Oluştur' : 'Giriş Yap';
         errBox.classList.add('hidden');
       });
     });
 
-    const inlineFb = document.getElementById('btn-inline-fb-setup');
-    if (inlineFb) inlineFb.addEventListener('click', openFirebaseSetup);
+    if (togglePassBtn) {
+      togglePassBtn.addEventListener('click', () => {
+        const show = passInput.type === 'password';
+        passInput.type = show ? 'text' : 'password';
+        togglePassBtn.textContent = show ? 'Gizle' : 'Göster';
+      });
+    }
 
-    submitBtn.addEventListener('click', async () => {
+    const forgotBtn = document.getElementById('btn-auth-forgot');
+    if (forgotBtn) {
+      forgotBtn.addEventListener('click', async () => {
+        errBox.classList.add('hidden');
+        try {
+          await auth.resetPassword(emailInput.value);
+          showToast('Şifre sıfırlama bağlantısı e-posta adresinize gönderildi ✉️');
+        } catch (err) {
+          showErr(err?.message || 'Şifre sıfırlanamadı.');
+        }
+      });
+    }
+
+    const doSubmit = async () => {
       errBox.classList.add('hidden');
       const name = document.getElementById('auth-name')?.value || '';
-      const email = document.getElementById('auth-email').value;
-      const password = document.getElementById('auth-password').value;
+      const email = emailInput.value;
+      const password = passInput.value;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Lütfen bekleyin...';
       try {
         if (mode === 'register') {
           await auth.registerWithEmail({ name, email, password });
@@ -369,12 +394,20 @@ function openAuthModal(initialMode = 'login') {
           showToast('Hesabınız oluşturuldu ve verileriniz bağlandı ✓');
         } else {
           await auth.loginWithEmail({ email, password });
+          if (auth.user?.isCloud) await auth.pullFromCloud();
           closeModal();
           showToast(`Hoş geldiniz, ${auth.user?.name || ''}!`);
         }
       } catch (err) {
         showErr(err?.message || 'İşlem tamamlanamadı.');
+        submitBtn.disabled = false;
+        submitBtn.textContent = mode === 'register' ? 'Hesap Oluştur' : 'Giriş Yap';
       }
+    };
+
+    submitBtn.addEventListener('click', doSubmit);
+    passInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doSubmit();
     });
   });
 }
