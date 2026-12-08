@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'ibadet-takip-v2.0.7';
+﻿const CACHE_NAME = 'ibadet-takip-v2.0.8';
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const ASSETS = [
   './js/app.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-512-maskable.png',
   './icons/icon-512-circle.png',
   './icons/badge-96.png',
   './icons/apple-touch-icon.png',
@@ -87,7 +88,7 @@ self.addEventListener('fetch', (event) => {
 
   // Medya (PNG/MP3) iÃ§in Ã¶nce Ã¶nbellek
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
         if (response && response.status === 200) {
