@@ -45,6 +45,12 @@
       "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
     },
     {
+      "name": "Teheccüt Asistanı",
+      "short_name": "Teheccüt",
+      "url": "./index.html?tab=teheccut",
+      "icons": [{ "src": "./icons/icon-192.png?v=4", "sizes": "192x192" }]
+    },
+    {
       "name": "Araç Takımı & Duvar Kağıdı",
       "short_name": "Duvar Kağıdı",
       "url": "./index.html?tab=widgets",

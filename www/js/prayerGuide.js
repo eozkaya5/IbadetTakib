@@ -56,6 +56,15 @@ export const GUIDE_PRAYERS = [
     options: [
       { id: 'vitir_vacip', label: '3 Rekat Vacip', rakats: 3, type: 'vitir', niyet: 'Niyet ettim Allah rızası için bu gecenin vitir namazını kılmaya.' }
     ]
+  },
+  {
+    key: 'teheccut',
+    label: 'Teheccüt Namazı',
+    icon: '🌌',
+    options: [
+      { id: 'teheccut_2', label: '2 Rekat Teheccüt (Başlangıç Tavsiyesi)', rakats: 2, type: 'sunnet', niyet: 'Niyet ettim Allah rızası için teheccüt namazını kılmaya.' },
+      { id: 'teheccut_4', label: '4 Rekat Teheccüt (2+2 Şeklinde)', rakats: 4, type: 'gayri_muekked', niyet: 'Niyet ettim Allah rızası için teheccüt namazını kılmaya.' }
+    ]
   }
 ];
 

@@ -1,6 +1,7 @@
 // Tatlı & Gönül Okşayan Namaz Vakti Hatırlatıcı Motoru (PWA Notification + Uygulama İçi Kart)
 
-import { getNextPrayerCountdown } from './prayerTimes.js';
+import { getNextPrayerCountdown, getTahajjudInfo } from './prayerTimes.js';
+import { buildTeheccutNotification } from './teheccut.js';
 import { getTodayStr } from './utils.js';
 
 const FIRED_KEY = 'ibadet_takip_fired_notifs_v1';
@@ -144,16 +145,17 @@ export function getActiveSweetReminder(cityName, leadMinutes = 20) {
 /**
  * Tarayıcı / Telefon bildirimi gönderir (Service Worker varsa onunla, yoksa Notification API ile).
  */
-export async function sendSweetNotification(title, body) {
+export async function sendSweetNotification(title, body, extra = {}) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return false;
 
   const options = {
     body,
     icon: './icons/icon-512-circle.png?v=4',
     badge: './icons/badge-96.png?v=4',
-    vibrate: [120, 60, 120],
-    tag: 'ibadet-takip-vakit',
-    renotify: true
+    vibrate: extra.vibrate || [120, 60, 120],
+    tag: extra.tag || 'ibadet-takip-vakit',
+    renotify: true,
+    requireInteraction: Boolean(extra.requireInteraction)
   };
 
   try {
@@ -283,5 +285,65 @@ export async function clearLockScreenPrayerBar() {
     }
   } catch {
     // sessiz geç
+  }
+}
+
+/**
+ * Teheccüt için teşvik edici veya uyandırıcı bildirim gönderir.
+ */
+export async function sendTeheccutNotification(title, body, requireInteraction = false) {
+  return sendSweetNotification(title, body, {
+    tag: 'ibadet-takip-teheccut',
+    vibrate: [180, 90, 220, 90, 260],
+    requireInteraction
+  });
+}
+
+/**
+ * Her dakika çağrılır: Teheccüt aktifse akşam niyet/uyku, seher uyanış ve imsak son fırsat bildirimlerini gönderir.
+ */
+export function checkAndFireTeheccutReminder(settings, summary) {
+  if (!settings?.teheccutEnabled) return;
+  if (summary?.teheccutDoneTonight) return;
+
+  const now = new Date();
+  const nowMs = now.getTime();
+  const info = getTahajjudInfo(
+    now,
+    settings.city,
+    settings.district,
+    settings.customCoords,
+    settings.teheccutWakeMode || 'last_third'
+  );
+  const today = getTodayStr();
+  const fired = getFiredMap();
+
+  // 1) Akşam erken uyku & niyet hatırlatması
+  if (settings.teheccutSleepReminder !== false) {
+    const sleepDiffMin = (nowMs - info.suggestedSleepMs) / 60000;
+    const sleepId = `${today}_teheccut_sleep`;
+    if (sleepDiffMin >= 0 && sleepDiffMin <= 3 && !fired[sleepId]) {
+      markFired(sleepId);
+      const n = buildTeheccutNotification('sleep_prep', settings, summary);
+      sendTeheccutNotification(n.title, n.body, false);
+    }
+  }
+
+  // 2) Seçilen Teheccüt uyanış vakti çağrısı
+  const wakeDiffMin = (nowMs - info.targetWakeMs) / 60000;
+  const wakeId = `${today}_teheccut_wake`;
+  if (wakeDiffMin >= 0 && wakeDiffMin <= 3 && !fired[wakeId]) {
+    markFired(wakeId);
+    const n = buildTeheccutNotification('wake_call', settings, summary);
+    sendTeheccutNotification(n.title, n.body, true);
+  }
+
+  // 3) İmsak öncesi son 20 dakika teşvik çağrısı
+  const imsakLeftMin = info.diffToImsakSec / 60;
+  const lastId = `${today}_teheccut_last`;
+  if (info.isInNight && imsakLeftMin >= 18 && imsakLeftMin <= 22 && !fired[lastId]) {
+    markFired(lastId);
+    const n = buildTeheccutNotification('last_chance', settings, summary);
+    sendTeheccutNotification(n.title, n.body, false);
   }
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v2.1.0';
+const CACHE_NAME = 'ibadet-takip-v2.2.0';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/prayerTimes.js',
   './js/prayerGuide.js',
   './js/reminders.js',
+  './js/teheccut.js',
   './js/widgetStudio.js',
   './js/islamic.js',
   './js/store.js',

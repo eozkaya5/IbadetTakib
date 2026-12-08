@@ -19,16 +19,19 @@ import {
   isIOSDevice,
   isStandaloneMode
 } from './utils.js';
-import { getNextPrayerCountdown, findNearestCity } from './prayerTimes.js';
+import { getNextPrayerCountdown, findNearestCity, getTahajjudInfo } from './prayerTimes.js';
 import { GUIDE_PRAYERS, getSurahAudioUrl, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
 import {
   requestReminderPermission,
   sendSweetNotification,
   checkAndFirePrayerReminder,
+  checkAndFireTeheccutReminder,
+  sendTeheccutNotification,
   buildSampleSweetReminder,
   updateLockScreenPrayerBar,
   clearLockScreenPrayerBar
 } from './reminders.js';
+import { buildTeheccutNotification, downloadTeheccutICS, teheccutAlarm } from './teheccut.js';
 import { generateLockScreenWallpaper } from './widgetStudio.js';
 import { getHijriDate } from './islamic.js';
 import {
@@ -37,6 +40,7 @@ import {
   renderOruc,
   renderZikir,
   renderMore,
+  renderTeheccutNightstand,
   renderAuthModal,
   renderProfileModal,
   renderFirebaseSetupModal,
@@ -73,6 +77,13 @@ const appState = {
     customImageUrl: null,
     showAllTimes: true,
     generating: false
+  },
+  teheccut: {
+    quoteOffset: 0,
+    previewKind: 'wake_call',
+    nightstandActive: false,
+    alarmRinging: false,
+    lastTriggeredWakeMs: 0
   },
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
@@ -118,6 +129,11 @@ widgetBgInput.type = 'file';
 widgetBgInput.accept = 'image/*';
 widgetBgInput.className = 'hidden';
 document.body.appendChild(widgetBgInput);
+
+const nightstandEl = document.createElement('div');
+nightstandEl.id = 'nightstand-overlay';
+nightstandEl.className = 'hidden';
+document.body.appendChild(nightstandEl);
 
 // Tema Uygulama
 function applyTheme(theme) {
@@ -213,7 +229,8 @@ function render() {
         namazSubTab: appState.namazSubTab,
         matrixEndDate: appState.matrixEndDate,
         activeStamp: appState.activeStamp,
-        guideState: appState.guide
+        guideState: appState.guide,
+        teheccutState: appState.teheccut
       });
       break;
     case 'oruc':
@@ -237,26 +254,62 @@ function render() {
       });
       break;
   }
+
+  if (appState.teheccut.nightstandActive) {
+    nightstandEl.innerHTML = renderTeheccutNightstand(state, appState.teheccut);
+    nightstandEl.classList.remove('hidden');
+  } else {
+    nightstandEl.classList.add('hidden');
+    nightstandEl.innerHTML = '';
+  }
 }
 
-// Canlı Geri Sayım (1 saniyede bir sadece sayaç metnini günceller)
+// Canlı Geri Sayım (1 saniyede bir sayaçları, hatırlatmaları ve Teheccüt başucu modunu günceller)
 let lastReminderCheckMin = -1;
 setInterval(() => {
   const now = new Date();
+  const s = store.state.settings;
   if (now.getMinutes() !== lastReminderCheckMin) {
     lastReminderCheckMin = now.getMinutes();
-    checkAndFirePrayerReminder(store.state.settings);
-    if (store.state.settings.lockScreenBar) {
-      updateLockScreenPrayerBar(store.state.settings, store.getSummary());
+    checkAndFirePrayerReminder(s);
+    checkAndFireTeheccutReminder(s, store.getSummary());
+    if (s.lockScreenBar) {
+      updateLockScreenPrayerBar(s, store.getSummary());
     }
   }
   const cdEl = document.getElementById('live-countdown');
-  if (!cdEl) return;
-  const info = getNextPrayerCountdown(now, store.state.settings.city, store.state.settings.district, store.state.settings.customCoords);
-  cdEl.textContent = info.countdownStr;
-  const lblEl = document.getElementById('live-next-label');
-  if (lblEl) {
-    lblEl.textContent = `${info.next.label} vaktine kalan`;
+  if (cdEl) {
+    const info = getNextPrayerCountdown(now, s.city, s.district, s.customCoords);
+    cdEl.textContent = info.countdownStr;
+    const lblEl = document.getElementById('live-next-label');
+    if (lblEl) {
+      lblEl.textContent = `${info.next.label} vaktine kalan`;
+    }
+  }
+
+  const tehCdEl = document.getElementById('teheccut-live-cd');
+  if (tehCdEl || appState.teheccut.nightstandActive) {
+    const tInfo = getTahajjudInfo(now, s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
+    if (tehCdEl) {
+      tehCdEl.textContent = tInfo.isWakeWindow ? tInfo.countdownToImsakStr : tInfo.countdownToWakeStr;
+    }
+    if (appState.teheccut.nightstandActive) {
+      // Uyanış dakikasına tam ulaşıldıysa yumuşak alarmı başlat
+      const diffFromWakeMs = now.getTime() - tInfo.targetWakeMs;
+      if (
+        diffFromWakeMs >= 0 &&
+        diffFromWakeMs <= 60000 &&
+        !appState.teheccut.alarmRinging &&
+        appState.teheccut.lastTriggeredWakeMs !== tInfo.targetWakeMs
+      ) {
+        appState.teheccut.alarmRinging = true;
+        appState.teheccut.lastTriggeredWakeMs = tInfo.targetWakeMs;
+        teheccutAlarm.startRinging(s.teheccutTone || 'ney_chime');
+        const n = buildTeheccutNotification('wake_call', s, store.getSummary());
+        sendTeheccutNotification(n.title, n.body, true);
+      }
+      nightstandEl.innerHTML = renderTeheccutNightstand(store.state, appState.teheccut);
+    }
   }
 }, 1000);
 
@@ -930,9 +983,15 @@ mainEl.addEventListener('click', (e) => {
     case 'guide-mark-done': {
       const pKey = target.dataset.key;
       stopGuideVoice();
-      store.setDailyPrayerStatus(getTodayStr(), pKey, 'done');
+      if (pKey === 'teheccut') {
+        const rk = appState.guide.activeOption?.rakats || 2;
+        store.recordTeheccut({ date: getTodayStr(), rakats: rk, note: 'Hoca eşliğinde' });
+        showToast(`🌌 ${rk} rekât Teheccüt kaydedildi. Allah kabul etsin ✨`, true);
+      } else {
+        store.setDailyPrayerStatus(getTodayStr(), pKey, 'done');
+        showToast('Namaz kılındı olarak kaydedildi. Allah kabul etsin ✓', true);
+      }
       triggerHaptic(haptics, 22);
-      showToast('Namaz kılındı olarak kaydedildi. Allah kabul etsin ✓', true);
       appState.guide.activeOption = null;
       appState.guide.steps = [];
       render();
@@ -951,6 +1010,97 @@ mainEl.addEventListener('click', (e) => {
     case 'set-more-subtab':
       appState.moreSubTab = target.dataset.subtab;
       render();
+      break;
+
+    case 'open-teheccut':
+      appState.namazSubTab = 'teheccut';
+      setTab('namaz');
+      break;
+
+    case 'set-teheccut-wake-mode':
+      store.updateSettings({ teheccutWakeMode: target.dataset.mode || 'last_third' });
+      triggerHaptic(haptics, 8);
+      showToast('Teheccüt uyanış saati güncellendi ✓');
+      break;
+
+    case 'set-teheccut-tone': {
+      const tone = target.dataset.tone || 'ney_chime';
+      store.updateSettings({ teheccutTone: tone });
+      teheccutAlarm.testTone(tone);
+      triggerHaptic(haptics, 10);
+      break;
+    }
+
+    case 'test-teheccut-tone':
+      teheccutAlarm.testTone(store.state.settings.teheccutTone || 'ney_chime');
+      showToast('🔊 Teheccüt uyandırma sesi çalınıyor...');
+      break;
+
+    case 'download-teheccut-ics': {
+      const info = downloadTeheccutICS(store.state.settings);
+      triggerHaptic(haptics, 16);
+      showToast(`📅 ${info.targetWakeStr} Teheccüt alarmı (.ics) indirildi!`);
+      break;
+    }
+
+    case 'next-teheccut-quote':
+      appState.teheccut.quoteOffset++;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'select-teheccut-preview':
+      appState.teheccut.previewKind = target.dataset.kind || 'wake_call';
+      render();
+      break;
+
+    case 'send-teheccut-sample': {
+      const kind = target.dataset.kind || 'wake_call';
+      const n = buildTeheccutNotification(
+        kind,
+        store.state.settings,
+        store.getSummary(),
+        appState.teheccut.quoteOffset
+      );
+      requestReminderPermission().then(async (perm) => {
+        if (perm === 'granted') {
+          await sendTeheccutNotification(n.title, n.body, kind === 'wake_call');
+        }
+        showToast(`${n.title}: ${n.body}`);
+      });
+      break;
+    }
+
+    case 'set-teheccut-goal': {
+      const g = Number(target.dataset.goal) || 2;
+      store.setTeheccutWeeklyGoal(g);
+      triggerHaptic(haptics, 8);
+      showToast(`Haftalık Teheccüt hedefi ${g} gece olarak ayarlandı ✓`);
+      break;
+    }
+
+    case 'log-teheccut': {
+      const rk = Number(target.dataset.rakats) || 2;
+      store.recordTeheccut({ date: getTodayStr(), rakats: rk });
+      triggerHaptic(haptics, 24);
+      showToast(`🌌 +${rk} rekât Teheccüt kaydedildi! Allah kabul etsin ✨`, true);
+      break;
+    }
+
+    case 'delete-teheccut':
+      if (store.deleteTeheccutRecord(target.dataset.id)) {
+        showToast('Teheccüt kaydı silindi.', true);
+      }
+      break;
+
+    case 'start-teheccut-nightstand':
+      appState.teheccut.nightstandActive = true;
+      appState.teheccut.alarmRinging = false;
+      teheccutAlarm._ensureCtx();
+      teheccutAlarm.acquireWakeLock();
+      triggerHaptic(haptics, 16);
+      render();
+      showToast('🌙 Başucu uyandırma modu başlatıldı — ekran açık kalacak.');
       break;
 
     case 'open-widget-studio':
@@ -1580,6 +1730,34 @@ mainEl.addEventListener('click', (e) => {
   }
 });
 
+// Başucu Uyandırma Modu Olayları
+nightstandEl.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+  const action = target.dataset.action;
+  if (action === 'test-teheccut-tone') {
+    teheccutAlarm.testTone(store.state.settings.teheccutTone || 'ney_chime');
+  } else if (action === 'stop-teheccut-ring') {
+    appState.teheccut.alarmRinging = false;
+    teheccutAlarm.stopRinging();
+    render();
+    showToast('🤍 Rabbim kabul etsin, şimdi abdest vakti!');
+  } else if (action === 'complete-teheccut-nightstand') {
+    appState.teheccut.alarmRinging = false;
+    appState.teheccut.nightstandActive = false;
+    teheccutAlarm.stopRinging();
+    teheccutAlarm.releaseWakeLock();
+    store.recordTeheccut({ date: getTodayStr(), rakats: 2, note: 'Seher vakti' });
+    showToast('🌌 2 rekât Teheccüt kaydedildi! Allah kabul etsin ✨', true);
+  } else if (action === 'exit-teheccut-nightstand') {
+    appState.teheccut.alarmRinging = false;
+    appState.teheccut.nightstandActive = false;
+    teheccutAlarm.stopRinging();
+    teheccutAlarm.releaseWakeLock();
+    render();
+  }
+});
+
 // Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
@@ -1610,6 +1788,20 @@ mainEl.addEventListener('change', (e) => {
     store.updateSettings({ [setting]: el.checked });
     if (setting === 'remindersEnabled') {
       showToast(el.checked ? '🔔 Namaz hatırlatıcısı açıldı!' : '🔕 Namaz hatırlatıcısı kapatıldı.');
+    } else if (setting === 'teheccutEnabled') {
+      if (el.checked) {
+        requestReminderPermission().then((perm) => {
+          showToast(
+            perm === 'granted'
+              ? '🌌 Teheccüt uyanış & teşvik bildirimleri açıldı!'
+              : 'Teheccüt hatırlatıcıları uygulama içi olarak aktif.'
+          );
+        });
+      } else {
+        showToast('Teheccüt bildirimleri kapatıldı.');
+      }
+    } else if (setting === 'teheccutSleepReminder') {
+      showToast(el.checked ? '🌙 Akşam niyet / erken uyku hatırlatması açıldı.' : 'Akşam niyet hatırlatması kapatıldı.');
     } else if (setting === 'lockScreenBar') {
       if (el.checked) {
         requestReminderPermission().then(async (perm) => {
@@ -1696,6 +1888,9 @@ const urlTab = new URLSearchParams(window.location.search).get('tab');
 if (urlTab === 'vakitler') {
   appState.tab = 'namaz';
   appState.namazSubTab = 'vakitler';
+} else if (urlTab === 'teheccut') {
+  appState.tab = 'namaz';
+  appState.namazSubTab = 'teheccut';
 } else if (urlTab === 'hoca') {
   appState.tab = 'namaz';
   appState.namazSubTab = 'guide';

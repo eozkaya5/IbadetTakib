@@ -2358,3 +2358,127 @@ html, body {
 .lock-vakit-cell.active {
   background: rgba(240, 195, 94, 0.22);
 }
+
+/* --- TEHECCÜT & SEHER ASİSTANI VE BAŞUCU UYANDIRMA MODU --- */
+
+.teheccut-hero {
+  background: linear-gradient(150deg, #071324 0%, #0f2544 55%, #163354 100%);
+  color: #ffffff;
+  border: 1.5px solid rgba(240, 195, 94, 0.36);
+  border-radius: 22px;
+  padding: 18px 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-lg);
+}
+
+.teheccut-hero-cd {
+  font-size: 2.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: #fde68a;
+  line-height: 1.1;
+  margin: 6px 0 4px;
+}
+
+.teheccut-timeline {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 14px 0 12px;
+}
+
+.teheccut-node {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 8px 4px;
+  text-align: center;
+}
+
+.teheccut-node.active {
+  background: rgba(240, 195, 94, 0.2);
+  border-color: rgba(240, 195, 94, 0.65);
+}
+
+.teheccut-node-lbl {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.teheccut-node.active .teheccut-node-lbl {
+  color: #fde68a;
+}
+
+.teheccut-node-time {
+  font-size: 0.88rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+  color: #ffffff;
+}
+
+.teheccut-quote-box {
+  background: rgba(255, 255, 255, 0.08);
+  border-left: 3px solid #f0c35e;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.teheccut-dash-card {
+  background: linear-gradient(135deg, #0b192c 0%, #162e4d 100%);
+  color: #ffffff;
+  border: 1.5px solid rgba(240, 195, 94, 0.34);
+  border-radius: 18px;
+  padding: 14px 15px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.teheccut-notif-preview {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--gold);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 10px 0 12px;
+}
+
+.teheccut-nightstand {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(circle at 50% 25%, #0e1d34 0%, #03070f 75%);
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 34px 20px 30px;
+  text-align: center;
+}
+
+.teheccut-nightstand.ringing {
+  background: radial-gradient(circle at 50% 35%, #2b2109 0%, #09131f 75%);
+}
+
+.nightstand-clock {
+  font-size: 4.1rem;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  color: rgba(248, 250, 252, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+
+.nightstand-cd {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0;
+}

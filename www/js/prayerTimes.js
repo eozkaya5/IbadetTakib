@@ -258,3 +258,119 @@ export function getNextPrayerCountdown(now, cityName = 'İstanbul', districtName
     countdownStr: `${hh}:${mm}:${ss}`
   };
 }
+
+function dayFloatToMs(baseDate, floatHour) {
+  const midnight = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate()).getTime();
+  return midnight + Math.round(floatHour * 3600000);
+}
+
+function formatMsHHMM(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatSecHMS(totalSec) {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+/**
+ * Akşam -> İmsak arası geceyi hesaplayarak Sülüs-i Ahir (Gecenin Son Üçte Biri / Teheccüt Vakti),
+ * Gece Yarısı, Hedef Uyanış ve Önerilen Erken Uyku saatlerini döndürür.
+ */
+export function getTahajjudInfo(
+  now = new Date(),
+  cityName = 'İstanbul',
+  districtName = '',
+  customCoords = null,
+  wakeMode = 'last_third'
+) {
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  const yTimes = calculatePrayerTimes(yesterday, cityName, customCoords);
+  const tTimes = calculatePrayerTimes(now, cityName, customCoords);
+  const mTimes = calculatePrayerTimes(tomorrow, cityName, customCoords);
+
+  const todayImsakMs = dayFloatToMs(now, tTimes[0].floatHour);
+  const todayAksamMs = dayFloatToMs(now, tTimes[4].floatHour);
+  const nowMs = now.getTime();
+
+  let nightStartMs;
+  let yatsiMs;
+  let nightEndMs;
+
+  if (nowMs < todayImsakMs) {
+    // Gece yarısı sonrası / seherdeyiz: dün Akşam -> bugün İmsak
+    nightStartMs = dayFloatToMs(yesterday, yTimes[4].floatHour);
+    yatsiMs = dayFloatToMs(yesterday, yTimes[5].floatHour);
+    nightEndMs = todayImsakMs;
+  } else {
+    // Gündüz veya akşamüstü: bugün Akşam -> yarın İmsak
+    nightStartMs = todayAksamMs;
+    yatsiMs = dayFloatToMs(now, tTimes[5].floatHour);
+    nightEndMs = dayFloatToMs(tomorrow, mTimes[0].floatHour);
+  }
+
+  const totalNightMs = Math.max(3600000, nightEndMs - nightStartMs);
+  const midnightMs = nightStartMs + totalNightMs / 2;
+  const lastThirdStartMs = nightEndMs - totalNightMs / 3;
+
+  let targetWakeMs = lastThirdStartMs;
+  const customMin = Number(wakeMode);
+  if (wakeMode !== 'last_third' && Number.isFinite(customMin) && customMin > 0) {
+    targetWakeMs = Math.max(midnightMs, nightEndMs - customMin * 60000);
+  }
+
+  // Yatsıdan en az 25 dk sonra veya uyanıştan 6.5 saat önce (hangisi daha geçse, ama son 3'te birden en az 2 saat önce)
+  const rawSleep = Math.max(yatsiMs + 25 * 60000, targetWakeMs - 6.5 * 3600000);
+  const suggestedSleepMs = Math.min(rawSleep, lastThirdStartMs - 120 * 60000);
+
+  const isInNight = nowMs >= nightStartMs && nowMs < nightEndMs;
+  const isInLastThird = nowMs >= lastThirdStartMs && nowMs < nightEndMs;
+  const isWakeWindow = nowMs >= targetWakeMs && nowMs < nightEndMs;
+
+  const diffToWakeSec = Math.max(0, Math.round((targetWakeMs - nowMs) / 1000));
+  const diffToImsakSec = Math.max(0, Math.round((nightEndMs - nowMs) / 1000));
+
+  const baseCity = getCityByName(cityName).name;
+  const cleanDist = (districtName || '').trim();
+  const displayLocation = cleanDist && cleanDist.toLowerCase() !== baseCity.toLowerCase()
+    ? `${baseCity} / ${cleanDist}`
+    : baseCity;
+
+  return {
+    locationLabel: displayLocation,
+    wakeMode,
+    nightStartMs,
+    nightStartStr: formatMsHHMM(nightStartMs),
+    yatsiMs,
+    yatsiStr: formatMsHHMM(yatsiMs),
+    midnightMs,
+    midnightStr: formatMsHHMM(midnightMs),
+    lastThirdStartMs,
+    lastThirdStartStr: formatMsHHMM(lastThirdStartMs),
+    nightEndMs,
+    nightEndStr: formatMsHHMM(nightEndMs),
+    targetWakeMs,
+    targetWakeStr: formatMsHHMM(targetWakeMs),
+    targetWakeDate: new Date(targetWakeMs),
+    suggestedSleepMs,
+    suggestedSleepStr: formatMsHHMM(suggestedSleepMs),
+    lastThirdDurationMin: Math.max(1, Math.round((nightEndMs - lastThirdStartMs) / 60000)),
+    isInNight,
+    isInLastThird,
+    isWakeWindow,
+    diffToWakeSec,
+    diffToImsakSec,
+    minutesToWake: Math.ceil(diffToWakeSec / 60),
+    minutesToImsak: Math.ceil(diffToImsakSec / 60),
+    countdownToWakeStr: formatSecHMS(diffToWakeSec),
+    countdownToImsakStr: formatSecHMS(diffToImsakSec)
+  };
+}

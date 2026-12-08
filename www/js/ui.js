@@ -21,9 +21,15 @@ import {
   escapeHTML,
   isStandaloneMode
 } from './utils.js';
-import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
+import { TURKEY_CITIES, getNextPrayerCountdown, getTahajjudInfo } from './prayerTimes.js';
 import { GUIDE_PRAYERS, RECITERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
 import { getActiveSweetReminder, formatDurationTR } from './reminders.js';
+import {
+  TEHECCUT_WAKE_MODES,
+  TEHECCUT_TONES,
+  getTahajjudInspiration,
+  buildTeheccutNotification
+} from './teheccut.js';
 import { WALLPAPER_THEMES } from './widgetStudio.js';
 import {
   getHijriDate,
@@ -230,6 +236,38 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
     })()}
 
     ${(() => {
+      const s = state.settings;
+      const tInfo = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
+      const weekGoal = summary.teheccutWeeklyGoal || 2;
+      const weekDone = summary.teheccutThisWeek || 0;
+      const badgeTxt = summary.teheccutDoneTonight
+        ? '✓ Bu gece kılındı'
+        : (tInfo.isInLastThird ? '✨ Şu An Seher Vakti!' : `⏰ Uyanış ${tInfo.targetWakeStr}`);
+      const subTxt = summary.teheccutDoneTonight
+        ? `Seri: ${summary.teheccutStreak} gece • ${summary.teheccutTier}`
+        : (tInfo.isInLastThird
+            ? `İmsak (${tInfo.nightEndStr}) öncesi ${formatDurationTR(tInfo.minutesToImsak)} kaldı`
+            : `Son Üçte Bir: ${tInfo.lastThirdStartStr} • Önerilen uyku: ${tInfo.suggestedSleepStr}`);
+      return `
+      <section class="teheccut-dash-card">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div style="font-size:0.72rem;font-weight:750;color:#F5CE73;text-transform:uppercase;letter-spacing:0.04em;">
+              🌌 Teheccüt &amp; Seher Asistanı
+            </div>
+            <div style="font-size:0.98rem;font-weight:800;margin-top:2px;">${badgeTxt}</div>
+            <div style="font-size:0.76rem;color:rgba(255,255,255,0.78);margin-top:3px;">${subTxt}</div>
+          </div>
+          <span class="badge badge-gold" style="flex-shrink:0;">${weekDone}/${weekGoal} hafta</span>
+        </div>
+        <div class="btn-row" style="margin-top:11px;">
+          <button class="btn btn-gold btn-sm" data-action="open-teheccut" type="button">🌙 Uyanış &amp; Bildirimler</button>
+          <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât Kıldım</button>
+        </div>
+      </section>`;
+    })()}
+
+    ${(() => {
       const nextHoly = getUpcomingHolyDays(new Date())[0];
       if (!nextHoly) return '';
       const iso = formatDateISO(nextHoly.gregorianDate);
@@ -395,8 +433,8 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
   `;
 }
 
-// 2. NAMAZ EKRANI (Çizelge | Kaza | Vakitler | Hoca)
-export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp, guideState }) {
+// 2. NAMAZ EKRANI (Çizelge | Kaza | Vakitler | Teheccüt | Hoca)
+export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp, guideState, teheccutState }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
 
   const subTabs = `
@@ -404,9 +442,14 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
       <button class="seg-btn ${namazSubTab === 'matrix' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="matrix" type="button">Çizelge</button>
       <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza</button>
       <button class="seg-btn ${namazSubTab === 'vakitler' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="vakitler" type="button">Vakitler</button>
+      <button class="seg-btn ${namazSubTab === 'teheccut' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="teheccut" type="button">Teheccüt</button>
       <button class="seg-btn ${namazSubTab === 'guide' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="guide" type="button">Hoca</button>
     </div>
   `;
+
+  if (namazSubTab === 'teheccut') {
+    return `${subTabs}${renderTeheccutScreen(state, summary, teheccutState)}`;
+  }
 
   if (namazSubTab === 'guide') {
     const g = guideState;
@@ -1580,6 +1623,20 @@ export function renderSettings(state, authState) {
         <button class="btn btn-primary btn-sm" data-action="enable-reminders" type="button">🔔 Bildirim İzni Ver</button>
         <button class="btn btn-soft btn-sm" data-action="test-sweet-reminder" type="button">✨ Örnek Uyarı Gönder</button>
       </div>
+
+      <div class="setting-row" style="margin-top:12px;">
+        <div class="setting-info">
+          <strong>🌌 Teheccüt Uyanış &amp; Teşvik Bildirimleri</strong>
+          <span>Akşam niyet, seher uyanış ve imsak öncesi hatırlatmaları aç/kapat</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-setting="teheccutEnabled" ${s.teheccutEnabled ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn btn-soft btn-sm" data-action="open-teheccut" type="button">🌙 Teheccüt Asistanını Aç</button>
+      </div>
     </section>
 
     <section class="card">
@@ -1811,6 +1868,252 @@ export function renderWidgetStudio(state, summary, widgetState) {
         </div>
       </div>
     </section>
+  `;
+}
+
+export function renderTeheccutScreen(state, summary, teheccutState) {
+  const s = state.settings;
+  const t = teheccutState || { quoteOffset: 0, previewKind: 'wake_call', nightstandActive: false, alarmRinging: false };
+  const wakeMode = s.teheccutWakeMode || 'last_third';
+  const info = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, wakeMode);
+  const quote = getTahajjudInspiration(t.quoteOffset || 0);
+  const preview = buildTeheccutNotification(t.previewKind || 'wake_call', s, summary, t.quoteOffset || 0);
+
+  const weekGoal = summary.teheccutWeeklyGoal || 2;
+  const weekDone = summary.teheccutThisWeek || 0;
+  const weekPct = Math.min(100, Math.round((weekDone / Math.max(1, weekGoal)) * 100));
+
+  const heroBadge = summary.teheccutDoneTonight
+    ? '✓ Bu Gece Teheccüt Kaydedildi'
+    : (info.isInLastThird ? '✨ ŞU AN SEHER / İCABET VAKTİ' : '🌌 Gece İbadeti & Uyanış Asistanı');
+
+  const cdMain = info.isWakeWindow ? info.countdownToImsakStr : info.countdownToWakeStr;
+  const cdSub = info.isWakeWindow
+    ? `İmsak (${info.nightEndStr}) öncesi kalan süre`
+    : `${info.targetWakeStr} Teheccüt uyanışına kalan (${info.locationLabel})`;
+
+  const wakeChips = TEHECCUT_WAKE_MODES.map((m) => {
+    const active = wakeMode === m.id;
+    return `<button class="chip ${active ? 'active' : ''}" data-action="set-teheccut-wake-mode" data-mode="${m.id}" type="button">${escapeHTML(m.label)}</button>`;
+  }).join('');
+
+  const toneChips = TEHECCUT_TONES.map((tn) => {
+    const active = (s.teheccutTone || 'ney_chime') === tn.id;
+    return `<button class="chip ${active ? 'active' : ''}" data-action="set-teheccut-tone" data-tone="${tn.id}" type="button">${escapeHTML(tn.label)}</button>`;
+  }).join('');
+
+  const weekGoalChips = [1, 2, 3, 5, 7].map((n) => `
+    <button class="preset-btn ${weekGoal === n ? 'active' : ''}" data-action="set-teheccut-goal" data-goal="${n}" type="button">${n} Gece</button>
+  `).join('');
+
+  const notifPreviewTabs = [
+    { id: 'sleep_prep', label: '🌙 Akşam Niyet' },
+    { id: 'wake_call', label: '✨ Seher Uyanış' },
+    { id: 'last_chance', label: '⏳ İmsak Son' },
+    { id: 'inspire', label: '🤍 Teşvik' }
+  ].map((k) => `
+    <button class="chip ${(t.previewKind || 'wake_call') === k.id ? 'active' : ''}" data-action="select-teheccut-preview" data-kind="${k.id}" type="button">${k.label}</button>
+  `).join('');
+
+  const recentList = (state.teheccut?.records || []).slice(0, 6).map((r) => `
+    <div class="list-item">
+      <div class="list-item-main">
+        <div class="list-item-title">
+          <span>🌌 ${r.rakats} Rekât Teheccüt</span>
+          <span class="badge badge-gold">${formatDateTR(r.date)}</span>
+        </div>
+        ${r.note ? `<div class="list-item-sub">${escapeHTML(r.note)}</div>` : ''}
+      </div>
+      <button class="icon-btn-sm" data-action="delete-teheccut" data-id="${escapeHTML(r.id)}" title="Kaydı sil" type="button">🗑</button>
+    </div>
+  `).join('');
+
+  return `
+    <section class="teheccut-hero">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span class="hero-badge" style="margin:0;">${heroBadge}</span>
+        <span class="badge badge-gold">${escapeHTML(summary.teheccutTier || 'Niyet Aşamasında')}</span>
+      </div>
+
+      <div id="teheccut-live-cd" class="teheccut-hero-cd">${cdMain}</div>
+      <div id="teheccut-live-sub" style="font-size:0.8rem;color:rgba(255,255,255,0.82);font-weight:600;">${escapeHTML(cdSub)}</div>
+
+      <div class="teheccut-timeline">
+        <div class="teheccut-node ${info.isInNight && !info.isInLastThird ? 'active' : ''}">
+          <div class="teheccut-node-lbl">Akşam</div>
+          <div class="teheccut-node-time">${info.nightStartStr}</div>
+        </div>
+        <div class="teheccut-node">
+          <div class="teheccut-node-lbl">Gece Yarısı</div>
+          <div class="teheccut-node-time">${info.midnightStr}</div>
+        </div>
+        <div class="teheccut-node active">
+          <div class="teheccut-node-lbl">Son Üçte Bir</div>
+          <div class="teheccut-node-time">${info.lastThirdStartStr}</div>
+        </div>
+        <div class="teheccut-node">
+          <div class="teheccut-node-lbl">İmsak</div>
+          <div class="teheccut-node-time">${info.nightEndStr}</div>
+        </div>
+      </div>
+
+      <div style="font-size:0.76rem;color:#FDE68A;margin-bottom:10px;font-weight:600;">
+        🛏️ Önerilen erken uyku: <strong>${info.suggestedSleepStr}</strong> &nbsp;•&nbsp; Seher süresi: ~${formatDurationTR(info.lastThirdDurationMin)}
+      </div>
+
+      <div class="teheccut-quote-box">
+        <div>“${escapeHTML(quote.text)}”</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
+          <span style="font-size:0.72rem;color:#F5CE73;font-weight:700;">— ${escapeHTML(quote.source)}</span>
+          <button class="btn btn-subtle btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border:none;padding:3px 9px;" data-action="next-teheccut-quote" type="button">↻ Ayet/Hadis</button>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-gold" data-action="start-teheccut-nightstand" type="button">🌙 Başucu Uyandırma Modu</button>
+        <button class="btn btn-soft" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="download-teheccut-ics" type="button">📅 Takvim Alarmı (.ics)</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Uyanış Saati &amp; Uyandırma Sesi</h2>
+          <p class="card-subtitle">Telefonunuzu yatağınıza koyduğunuzda veya takvime alarm eklediğinizde kullanılır</p>
+        </div>
+      </div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Uyanış Zamanı (${info.targetWakeStr})</div>
+      <div class="chip-row" style="margin-bottom:12px;">${wakeChips}</div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Yumuşak Uyandırma Sesi</div>
+      <div class="chip-row" style="margin-bottom:10px;">${toneChips}</div>
+
+      <div class="btn-row">
+        <button class="btn btn-soft btn-sm" data-action="test-teheccut-tone" type="button">🔊 Alarm Sesini Test Et</button>
+        <button class="btn btn-subtle btn-sm" data-action="download-teheccut-ics" type="button">⏰ Kapalıyken Çalsın (.ics İndir)</button>
+      </div>
+      <p class="form-hint" style="margin:8px 0 0;">
+        Not: Tarayıcılar ekran tamamen kilitliyken ses çalmayı kısıtlayabildiği için, uyurken <strong>Başucu Modunu</strong> açık bırakabilir veya tek dokunuşla <strong>Takvim Alarmı (.ics)</strong> indirip telefonun kendi alarmına bağlayabilirsiniz.
+      </p>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Teşvik Edici Teheccüt Bildirimleri</h2>
+          <p class="card-subtitle">Erken uyku niyeti, seher vakti uyanış ve imsak son fırsat çağrıları</p>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Teheccüt Bildirimlerini Aktif Et</strong>
+          <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Sistem bildirim izni açık' : 'Bildirim izni vermek için açıp onaylayın'}</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-setting="teheccutEnabled" ${s.teheccutEnabled ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Akşam Erken Uyku &amp; Niyet Bildirimi</strong>
+          <span>Önerilen uyku saatinde (${info.suggestedSleepStr}) kalbi hazırlayan hatırlatma</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-setting="teheccutSleepReminder" ${s.teheccutSleepReminder !== false ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:12px 0 6px;">Bildirim Senaryosu Önizle &amp; Test Et</div>
+      <div class="chip-row">${notifPreviewTabs}</div>
+
+      <div class="teheccut-notif-preview">
+        <div style="font-size:0.86rem;font-weight:800;">${escapeHTML(preview.title)}</div>
+        <div style="font-size:0.8rem;color:var(--text-muted);margin-top:4px;line-height:1.45;">${escapeHTML(preview.body)}</div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" data-action="send-teheccut-sample" data-kind="${escapeHTML(t.previewKind || 'wake_call')}" type="button">🔔 Bu Bildirimi Şimdi Gönder</button>
+        <button class="btn btn-soft btn-sm" data-action="enable-reminders" type="button">İzin Kontrolü</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Haftalık Teheccüt Hedefi &amp; Kayıtlar</h2>
+          <p class="card-subtitle">Bu hafta <strong>${weekDone}/${weekGoal} gece</strong> • Seri: 🔥 ${summary.teheccutStreak} gece</p>
+        </div>
+        <span class="badge badge-green">%${weekPct}</span>
+      </div>
+
+      <div class="progress-bar-track" style="margin-bottom:10px;">
+        <div class="progress-bar-fill" style="width:${weekPct}%"></div>
+      </div>
+
+      <div class="preset-row" style="margin-bottom:12px;">
+        ${weekGoalChips}
+      </div>
+
+      <div class="mini-grid" style="margin-bottom:12px;">
+        <div class="mini-card">
+          <div class="mini-card-label">Toplam Gece</div>
+          <div class="mini-card-value" style="color:var(--primary);">${formatNumber(summary.teheccutTotalNights)}</div>
+        </div>
+        <div class="mini-card">
+          <div class="mini-card-label">Toplam Rekât</div>
+          <div class="mini-card-value" style="color:var(--gold);">${formatNumber(summary.teheccutTotalRakats)}</div>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-bottom:8px;">
+        <button class="btn btn-primary" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât (Kolay Adım)</button>
+        <button class="btn btn-soft" data-action="log-teheccut" data-rakats="4" type="button">✓ +4 Rekât</button>
+      </div>
+      <button class="btn btn-subtle btn-block" data-action="open-hoca-for-prayer" data-key="teheccut" type="button">
+        🕌 Hoca Eşliğinde 2 Rekât Teheccüt Kıl →
+      </button>
+
+      ${recentList ? `<div class="list-stack" style="margin-top:12px;">${recentList}</div>` : '<p class="form-hint" style="text-align:center;margin:12px 0 0;">Henüz kayıt yok — bu gece 2 rekât ile ilk seher yıldızını ekleyin.</p>'}
+    </section>
+  `;
+}
+
+export function renderTeheccutNightstand(state, teheccutState) {
+  const s = state.settings;
+  const info = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
+  const now = new Date();
+  const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const ringing = Boolean(teheccutState?.alarmRinging);
+
+  return `
+    <div class="teheccut-nightstand ${ringing ? 'ringing' : ''}">
+      <div style="font-size:0.82rem;color:#F5CE73;font-weight:750;letter-spacing:0.06em;text-transform:uppercase;">
+        ${ringing ? '✨ TEHECCÜT VAKTİ GELDİ' : '🌙 BAŞUCU UYANDIRMA MODU AKTİF'}
+      </div>
+
+      <div>
+        <div class="nightstand-clock">${clockStr}</div>
+        <div class="nightstand-cd">${info.isWakeWindow ? `İmsak'a ${info.countdownToImsakStr}` : info.countdownToWakeStr}</div>
+        <div style="font-size:0.86rem;color:rgba(255,255,255,0.75);max-width:300px;margin:8px auto 0;line-height:1.45;">
+          ${ringing
+            ? 'Rabbimiz seherde dua edenleri çağırıyor. Ilık bir abdestle 2 rekât namaz ve gönülden bir dua seni bekliyor 🤍'
+            : `Hedef uyanış: ${info.targetWakeStr} (${info.locationLabel}) • İmsak: ${info.nightEndStr}`}
+        </div>
+      </div>
+
+      <div style="width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px;">
+        ${ringing
+          ? `<button class="btn btn-gold btn-block" data-action="stop-teheccut-ring" type="button">🔕 Alarmı Sustur &amp; Kalktım</button>`
+          : `<button class="btn btn-soft btn-block" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="test-teheccut-tone" type="button">🔊 Sesi Kontrol Et</button>`}
+        <button class="btn btn-primary btn-block" data-action="complete-teheccut-nightstand" type="button">✓ 2 Rekât Kıldım &amp; Kapat</button>
+        <button class="btn btn-subtle btn-block" style="background:transparent;color:rgba(255,255,255,0.68);border:1px solid rgba(255,255,255,0.18);" data-action="exit-teheccut-nightstand" type="button">Moddan Çık</button>
+      </div>
+    </div>
   `;
 }
 

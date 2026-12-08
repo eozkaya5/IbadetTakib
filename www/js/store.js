@@ -1,6 +1,6 @@
 // Yerel veri deposu (localStorage), Geri Al (Undo) yığını ve JSON yedekleme
 
-import { getTodayStr, getDateRangeISO, getActivePrayers, PRAYER_LIST, PRAYER_STATUSES, FAST_TYPES } from './utils.js';
+import { getTodayStr, shiftDateISO, getDateRangeISO, getActivePrayers, PRAYER_LIST, PRAYER_STATUSES, FAST_TYPES } from './utils.js';
 import { DEFAULT_ZIKIR_LIST } from './islamic.js';
 
 const STORAGE_KEY = 'ibadet_takip_data_v1';
@@ -53,6 +53,11 @@ function createDefaultState() {
       completedRounds: 0,
       history: [] // { id, title, target, completedAt }
     },
+    teheccut: {
+      records: [], // [{ id, date, rakats, note, createdAt }]
+      totalRakats: 0,
+      weeklyGoal: 2
+    },
     logs: [], // { id, category, action, detail, delta, timestamp }
     settings: {
       includeVitir: true,
@@ -68,7 +73,11 @@ function createDefaultState() {
       guideMuted: false,
       remindersEnabled: true,
       reminderMinutes: 15,
-      lockScreenBar: false
+      lockScreenBar: false,
+      teheccutEnabled: true,
+      teheccutWakeMode: 'last_third',
+      teheccutTone: 'ney_chime',
+      teheccutSleepReminder: true
     }
   };
 }
@@ -154,6 +163,11 @@ class IbadetStore {
         totalAllTime: Math.max(0, Number(data?.yasin?.totalAllTime) || 0),
         completedRounds: Math.max(0, Number(data?.yasin?.completedRounds) || 0),
         history: Array.isArray(data?.yasin?.history) ? data.yasin.history : []
+      },
+      teheccut: {
+        records: Array.isArray(data?.teheccut?.records) ? data.teheccut.records : [],
+        totalRakats: Math.max(0, Number(data?.teheccut?.totalRakats) || 0),
+        weeklyGoal: Math.max(1, Math.min(7, Number(data?.teheccut?.weeklyGoal) || 2))
       },
       logs: Array.isArray(data?.logs) ? data.logs.slice(0, MAX_LOGS) : [],
       settings: {
@@ -908,6 +922,45 @@ class IbadetStore {
     this._notify();
   }
 
+  // --- TEHECCÜT NAMAZI İŞLEMLERİ ---
+
+  recordTeheccut({ date = getTodayStr(), rakats = 2, note = '' } = {}) {
+    const cleanRakats = Math.max(2, Math.min(20, Math.round(Number(rakats) || 2)));
+    this._pushUndo(`Teheccüt (+${cleanRakats} rekat)`);
+    const entry = {
+      id: `teh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      date: date || getTodayStr(),
+      rakats: cleanRakats,
+      note: (note || '').trim(),
+      createdAt: new Date().toISOString()
+    };
+    this.state.teheccut.records.unshift(entry);
+    this.state.teheccut.totalRakats = (this.state.teheccut.totalRakats || 0) + cleanRakats;
+    this._addLog('teheccut', 'Teheccüt Kılındı', `${cleanRakats} rekat seher namazı`, 0);
+    this._notify();
+    return entry;
+  }
+
+  deleteTeheccutRecord(id) {
+    const idx = this.state.teheccut.records.findIndex((r) => r.id === id);
+    if (idx === -1) return false;
+    const rec = this.state.teheccut.records[idx];
+    this._pushUndo('Teheccüt kaydı sil');
+    this.state.teheccut.records.splice(idx, 1);
+    this.state.teheccut.totalRakats = Math.max(
+      0,
+      (this.state.teheccut.totalRakats || 0) - (Number(rec.rakats) || 2)
+    );
+    this._notify();
+    return true;
+  }
+
+  setTeheccutWeeklyGoal(goal) {
+    const g = Math.max(1, Math.min(7, Math.round(Number(goal) || 2)));
+    this.state.teheccut.weeklyGoal = g;
+    this._notify();
+  }
+
   // --- AYARLAR & YEDEKLEME ---
 
   updateSettings(partial) {
@@ -992,6 +1045,30 @@ class IbadetStore {
       .filter((l) => l.category === 'namaz' && l.delta < 0 && l.timestamp.startsWith(today))
       .reduce((acc, l) => acc + Math.abs(l.delta), 0);
 
+    // Teheccüt özet istatistikleri
+    const tehRecords = this.state.teheccut?.records || [];
+    const tehDatesSet = new Set(tehRecords.map((r) => r.date));
+    const teheccutDoneTonight = tehDatesSet.has(today);
+    const teheccutTotalNights = tehDatesSet.size;
+    const teheccutTotalRakats = tehRecords.reduce((acc, r) => acc + (Number(r.rakats) || 2), 0);
+    const last7Dates = new Set(getDateRangeISO(shiftDateISO(today, -6), today, 7));
+    let teheccutThisWeek = 0;
+    for (const d of tehDatesSet) {
+      if (last7Dates.has(d)) teheccutThisWeek++;
+    }
+    let teheccutStreak = 0;
+    let cursor = teheccutDoneTonight ? today : shiftDateISO(today, -1);
+    while (tehDatesSet.has(cursor) && teheccutStreak < 365) {
+      teheccutStreak++;
+      cursor = shiftDateISO(cursor, -1);
+    }
+    let teheccutTier = 'Niyet Aşamasında';
+    if (teheccutTotalNights >= 30) teheccutTier = 'Teheccüt Ehli';
+    else if (teheccutTotalNights >= 15) teheccutTier = 'Seher Yıldızı';
+    else if (teheccutTotalNights >= 7) teheccutTier = 'Gece Gönüllüsü';
+    else if (teheccutTotalNights >= 3) teheccutTier = 'Seher Yolcusu';
+    else if (teheccutTotalNights >= 1) teheccutTier = 'İlk Adım';
+
     return {
       activeCount: active.length,
       totalPrayerDebt,
@@ -1006,7 +1083,14 @@ class IbadetStore {
       totalFastKazaDone,
       fastProgressPct,
       fastCountsByType,
-      totalFastsLogged: this.state.fasts.records.length
+      totalFastsLogged: this.state.fasts.records.length,
+      teheccutDoneTonight,
+      teheccutTotalNights,
+      teheccutTotalRakats,
+      teheccutThisWeek,
+      teheccutWeeklyGoal: this.state.teheccut?.weeklyGoal || 2,
+      teheccutStreak,
+      teheccutTier
     };
   }
 }
