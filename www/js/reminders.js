@@ -140,8 +140,8 @@ export async function sendSweetNotification(title, body) {
 
   const options = {
     body,
-    icon: './icons/icon-192.png?v=2',
-    badge: './icons/icon-192.png?v=2',
+    icon: './icons/icon-512-circle.png',
+    badge: './icons/badge-96.png',
     vibrate: [120, 60, 120],
     tag: 'ibadet-takip-vakit',
     renotify: true

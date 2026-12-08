@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v1.9.9';
+const CACHE_NAME = 'ibadet-takip-v2.0.0';
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,8 @@ const ASSETS = [
   './js/app.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-512-circle.png',
+  './icons/badge-96.png',
   './icons/apple-touch-icon.png',
   './images/postures/tekbir.png',
   './images/postures/kiyam.png',
