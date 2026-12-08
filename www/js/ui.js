@@ -29,7 +29,8 @@ import {
   TEHECCUT_TONES,
   TEHECCUT_SERIES_TARGETS,
   getTahajjudInspiration,
-  buildTeheccutNotification
+  buildTeheccutNotification,
+  buildWeeklySeriesMotivation
 } from './teheccut.js';
 import {
   WALLPAPER_THEMES,
@@ -284,10 +285,18 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         <div class="progress-bar-track" style="height:6px;background:rgba(255,255,255,0.12);margin-bottom:6px;">
           <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:0.7rem;color:rgba(255,255,255,0.74);margin-bottom:10px;">
-          <span>Bu hafta: ${summary.teheccutThisWeek}/7 gece (${summary.teheccutTier})</span>
+        <div style="display:flex;justify-content:space-between;font-size:0.7rem;color:rgba(255,255,255,0.74);margin-bottom:${summary.teheccutCompletedThisWeek > 0 ? '6px' : '10px'};">
+          <span>Bu hafta: ${summary.teheccutThisWeek}/7 gece • ${summary.teheccutThisWeekRakats || 0} rekât (${summary.teheccutTier})</span>
           <span>En iyi: ${summary.teheccutBestStreak} gece</span>
         </div>
+
+        ${
+          summary.teheccutCompletedThisWeek > 0
+            ? `<div style="background:rgba(245,206,115,0.16);border:1px solid rgba(245,206,115,0.38);color:#FDE68A;border-radius:10px;padding:6px 9px;font-size:0.72rem;font-weight:700;margin-bottom:10px;">
+                🎉 Haftalık Tebrik: Bu hafta ${summary.teheccutCompletedThisWeek} seri tamamladın! Maşallah, devam et ✨
+              </div>`
+            : ''
+        }
 
         <div class="btn-row">
           <button class="btn btn-gold btn-sm" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât Kıldım</button>
@@ -2487,20 +2496,40 @@ export function renderTeheccutBlessingModal({ rakats, blessing, summary }) {
 }
 
 export function renderTeheccutSeriesCelebrationModal({ milestone, blessing, summary, nextTarget }) {
+  const mot = buildWeeklySeriesMotivation(milestone, summary);
+  const weekRows = (summary.teheccutWeekDays || [])
+    .map((d) => {
+      const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
+      return `
+        <div class="${cls}" style="background:${d.done ? 'linear-gradient(155deg, rgba(240,195,94,0.28), rgba(16,185,129,0.22))' : 'rgba(255,255,255,0.08)'};border-color:${d.done ? 'rgba(240,195,94,0.72)' : 'rgba(255,255,255,0.16)'};color:#fff;">
+          <span class="teheccut-day-lbl">${d.shortLabel}</span>
+          <span class="teheccut-day-icon">${d.done ? '🌙' : (d.isToday ? '•' : '·')}</span>
+        </div>
+      `;
+    })
+    .join('');
+
   return `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div class="teheccut-blessing-hero" style="padding:20px 16px;">
+    <div style="display:flex;flex-direction:column;gap:11px;">
+      <div class="teheccut-blessing-hero" style="padding:18px 14px;">
         <div class="teheccut-series-emblem">👑</div>
         <div class="badge badge-gold" style="margin-bottom:8px;">🎉 SERİ TAMAMLANDI!</div>
-        <div style="font-size:1.28rem;font-weight:800;line-height:1.25;">${milestone.targetDays} Gecelik Teheccüt Serisi</div>
-        <div style="font-size:0.92rem;font-weight:700;color:#FDE68A;margin-top:4px;">${escapeHTML(milestone.badgeTitle)}</div>
-        <div style="font-size:0.78rem;color:rgba(255,255,255,0.78);margin-top:8px;">
+        <div style="font-size:1.24rem;font-weight:800;line-height:1.25;">${milestone.targetDays} Gecelik Teheccüt Serisi</div>
+        <div style="font-size:0.9rem;font-weight:700;color:#FDE68A;margin-top:4px;">${escapeHTML(milestone.badgeTitle)}</div>
+        <div style="font-size:0.76rem;color:rgba(255,255,255,0.8);margin-top:6px;">
           Kesintisiz Seri: ${milestone.streak} gece &nbsp;•&nbsp; Toplam: ${formatNumber(summary.teheccutTotalRakats)} rekât
         </div>
+        <div class="teheccut-week-strip" style="margin:12px 0 4px;">${weekRows}</div>
+      </div>
+
+      <div style="background:linear-gradient(135deg, rgba(240,195,94,0.16), rgba(16,185,129,0.1));border:1px solid rgba(240,195,94,0.45);border-radius:14px;padding:12px;">
+        <div style="font-size:0.84rem;font-weight:800;color:var(--gold);margin-bottom:4px;">${escapeHTML(mot.weeklyHeadline)}</div>
+        <div style="font-size:0.8rem;line-height:1.45;margin-bottom:6px;">${escapeHTML(mot.congratsMsg)}</div>
+        <div style="font-size:0.78rem;color:var(--text-muted);line-height:1.45;">🔥 ${escapeHTML(mot.motiveMsg)}</div>
       </div>
 
       <div class="teheccut-notif-preview" style="margin:0;">
-        <div style="font-size:0.88rem;font-weight:700;line-height:1.48;">“${escapeHTML(blessing.text)}”</div>
+        <div style="font-size:0.86rem;font-weight:700;line-height:1.46;">“${escapeHTML(blessing.text)}”</div>
         <div style="font-size:0.74rem;color:var(--gold);font-weight:700;margin-top:4px;">— ${escapeHTML(blessing.source)}</div>
         ${blessing.reflection ? `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;line-height:1.4;">🤍 ${escapeHTML(blessing.reflection)}</div>` : ''}
       </div>
@@ -2514,7 +2543,7 @@ export function renderTeheccutSeriesCelebrationModal({ milestone, blessing, summ
           : ''
       }
       <button id="btn-series-celebrate-close" class="btn btn-soft btn-block" type="button">
-        🤍 Elhamdülillah, Devam Et
+        🤍 Elhamdülillah, Yeni Tura Devam Et
       </button>
     </div>
   `;

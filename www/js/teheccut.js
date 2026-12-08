@@ -79,6 +79,42 @@ export function getNextTeheccutBlessing(seed = 0) {
   return TEHECCUT_INSPIRATIONS[Math.abs(Number(seed) || 0) % TEHECCUT_INSPIRATIONS.length];
 }
 
+/**
+ * Her seri tamamlandığında o haftanın verileriyle özel Haftalık Tebrik & Motivasyon mesajları üretir.
+ */
+export function buildWeeklySeriesMotivation(milestone, summary) {
+  const weekDone = summary?.teheccutThisWeek || 0;
+  const weekRakats = summary?.teheccutThisWeekRakats || milestone?.weekRakats || 0;
+  const target = milestone?.targetDays || summary?.teheccutSeriesTarget || 7;
+  const round = milestone?.roundNumber || 1;
+  const remainInWeek = Math.max(0, 7 - weekDone);
+
+  if (weekDone >= 7) {
+    return {
+      weeklyHeadline: `👑 MÜKEMMEL HAFTA! 7/7 Gece (${weekRakats} Rekât)`,
+      congratsMsg:
+        'Bu haftanın Pazartesi’den Pazar’a bütün gecelerini teheccütle taçlandırdın! Rabbim bu müstesna istikrarını daim eylesin.',
+      motiveMsg:
+        'Yeni haftada da kalbin seherle uyanmaya alıştı — bir sonraki haftada aynı bereketi sürdürerek gönül huzurunu koru ✨',
+      notifTitle: '👑 Tam Haftalık Teheccüt Tebriği (7/7)!',
+      notifBody: `Bu hafta ${weekRakats} rekât ile haftanın tamamını ihya ettin. Maşallah, yeni haftada da devam et 🌙`
+    };
+  }
+
+  return {
+    weeklyHeadline: `🎉 Haftalık Tebrik: Bu Hafta ${weekDone}/7 Gece (${weekRakats} Rekât)!`,
+    congratsMsg: `${
+      round > 1 ? `${round}. tur ` : ''
+    }${target} gecelik serini başarıyla bitirdin! Bu hafta şimdiden ${weekDone} gece kalkıp ${weekRakats} rekâtla ruhuna nefes oldun.`,
+    motiveMsg:
+      remainInWeek > 0
+        ? `Haftayı 7/7 ile kapatmaya sadece ${remainInWeek} gece kaldı! Yarın gece de niyetlenip haftalık tam seriye yürümeye ne dersin? ✨`
+        : 'Az da olsa devamlı ibadet Allah katında en sevimli ameldir; yeni seri turuna aynı aşkla başla 🤍',
+    notifTitle: `🎉 Tebrikler! ${target} Gecelik Seri Bitti`,
+    notifBody: `Bu hafta ${weekDone}/7 gece (${weekRakats} rekât) kalktın! Haftalık tam seriye ${remainInWeek} gece kaldı 🌙`
+  };
+}
+
 export const TEHECCUT_WAKE_MODES = [
   { id: 'last_third', label: 'Son Üçte Bir (Sünnet)', short: 'Sülüs-i Ahir' },
   { id: '30', label: "İmsak'tan 30 dk önce", short: '30 dk önce' },

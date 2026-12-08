@@ -37,6 +37,7 @@ import {
   downloadTeheccutICS,
   teheccutAlarm,
   getNextTeheccutBlessing,
+  buildWeeklySeriesMotivation,
   generateTeheccutCertificatePNG
 } from './teheccut.js';
 import {
@@ -878,11 +879,15 @@ function downloadSeriesCertificate(milestone, summary) {
     });
 }
 
-function openTeheccutSeriesCelebration(milestone, summary, blessing) {
+function openTeheccutSeriesCelebration(milestone, summary, blessing, fireNotif = true) {
   const tierMeta = TEHECCUT_SERIES_TARGETS.find((t) => t.days === milestone.targetDays);
   const nextTarget = tierMeta?.next || 40;
+  const mot = buildWeeklySeriesMotivation(milestone, summary);
+  if (fireNotif && store.state.settings.teheccutEnabled) {
+    sendTeheccutNotification(mot.notifTitle, mot.notifBody, false);
+  }
   openModal(
-    'Teheccüt Serisi Tamamlandı!',
+    'Haftalık Tebrik & Seri Tamamlandı!',
     renderTeheccutSeriesCelebrationModal({ milestone, blessing, summary, nextTarget }),
     () => {
       document.getElementById('btn-download-series-cert')?.addEventListener('click', () => {
@@ -1216,7 +1221,7 @@ mainEl.addEventListener('click', (e) => {
           badgeTitle: `🌟 ${summary.teheccutSeriesTarget || 7} Gece Seher Nişanı`
         };
       const blessing = getNextTeheccutBlessing(appState.teheccut.blessingSeed);
-      openTeheccutSeriesCelebration(milestone, summary, blessing);
+      openTeheccutSeriesCelebration(milestone, summary, blessing, false);
       break;
     }
 

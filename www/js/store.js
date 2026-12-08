@@ -975,18 +975,45 @@ class IbadetStore {
       40: '👑 Erbaîn-i Seher Mührü (40 Gece)'
     };
     let seriesCompleted = null;
+    const streakNow = summaryAfter.teheccutStreak;
+    const roundNumber = Math.max(1, Math.floor(streakNow / Math.max(1, target)));
+    const isCycleHit = streakNow > 0 && streakNow % target === 0;
     const alreadyAwarded = (this.state.teheccut.seriesHistory || []).some(
-      (h) => h.targetDays === target && h.streak === summaryAfter.teheccutStreak
+      (h) => h.targetDays === target && h.streak === streakNow
     );
-    if (summaryAfter.teheccutStreak >= target && !alreadyAwarded) {
+    const fullWeekJustHit =
+      summaryAfter.teheccutThisWeek === 7 &&
+      !(this.state.teheccut.seriesHistory || []).some((h) => h.weekKey === summaryAfter.teheccutWeekKey);
+
+    if (isCycleHit && !alreadyAwarded) {
       seriesCompleted = {
         id: `ser_${Date.now()}`,
         targetDays: target,
-        streak: summaryAfter.teheccutStreak,
+        roundNumber,
+        streak: streakNow,
         totalRakats: this.state.teheccut.totalRakats,
+        weekDone: summaryAfter.teheccutThisWeek,
+        weekRakats: summaryAfter.teheccutThisWeekRakats,
+        weekKey: summaryAfter.teheccutThisWeek === 7 ? summaryAfter.teheccutWeekKey : undefined,
         badgeTitle: badgeMap[target] || `🏅 ${target} Gece Seher Nişanı`,
         completedAt: new Date().toISOString()
       };
+    } else if (fullWeekJustHit) {
+      seriesCompleted = {
+        id: `ser_wk_${Date.now()}`,
+        targetDays: 7,
+        roundNumber: 1,
+        streak: streakNow,
+        totalRakats: this.state.teheccut.totalRakats,
+        weekDone: 7,
+        weekRakats: summaryAfter.teheccutThisWeekRakats,
+        weekKey: summaryAfter.teheccutWeekKey,
+        badgeTitle: '👑 Tam Hafta (Pzt–Paz 7/7) İhyası',
+        completedAt: new Date().toISOString()
+      };
+    }
+
+    if (seriesCompleted) {
       if (!Array.isArray(this.state.teheccut.seriesHistory)) this.state.teheccut.seriesHistory = [];
       this.state.teheccut.seriesHistory.unshift(seriesCompleted);
       this.state.teheccut.completedSeriesCount = (this.state.teheccut.completedSeriesCount || 0) + 1;
@@ -1133,10 +1160,15 @@ class IbadetStore {
     const weekShort = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
     const teheccutWeekDays = [];
     let teheccutThisWeek = 0;
+    let teheccutThisWeekRakats = 0;
     for (let i = 0; i < 7; i++) {
       const iso = shiftDateISO(monIso, i);
-      const done = Boolean(rakatsByDate[iso]);
-      if (done) teheccutThisWeek++;
+      const rk = rakatsByDate[iso] || 0;
+      const done = Boolean(rk);
+      if (done) {
+        teheccutThisWeek++;
+        teheccutThisWeekRakats += rk;
+      }
       teheccutWeekDays.push({
         iso,
         shortLabel: weekShort[i],
@@ -1144,7 +1176,7 @@ class IbadetStore {
         done,
         isToday: iso === today,
         isFuture: iso > today,
-        rakats: rakatsByDate[iso] || 0
+        rakats: rk
       });
     }
 
@@ -1156,9 +1188,17 @@ class IbadetStore {
     }
 
     const teheccutSeriesTarget = this.state.teheccut?.seriesTarget || 7;
-    const teheccutSeriesProgress = Math.min(teheccutSeriesTarget, teheccutStreak);
+    const isRoundComplete = teheccutStreak > 0 && teheccutStreak % teheccutSeriesTarget === 0;
+    const teheccutSeriesProgress = teheccutStreak === 0
+      ? 0
+      : (isRoundComplete ? (teheccutDoneTonight ? teheccutSeriesTarget : 0) : teheccutStreak % teheccutSeriesTarget);
     const teheccutSeriesPct = Math.min(100, Math.round((teheccutSeriesProgress / Math.max(1, teheccutSeriesTarget)) * 100));
     const teheccutBestStreak = Math.max(this.state.teheccut?.bestStreak || 0, teheccutStreak);
+    const sunIso = shiftDateISO(monIso, 6);
+    const teheccutCompletedThisWeek = (this.state.teheccut?.seriesHistory || []).filter((h) => {
+      const d = (h.completedAt || '').slice(0, 10);
+      return d >= monIso && d <= sunIso;
+    }).length;
 
     let teheccutTier = 'Niyet Aşamasında';
     if (teheccutTotalNights >= 30) teheccutTier = 'Teheccüt Ehli';
@@ -1186,6 +1226,9 @@ class IbadetStore {
       teheccutTotalNights,
       teheccutTotalRakats,
       teheccutThisWeek,
+      teheccutThisWeekRakats,
+      teheccutWeekKey: monIso,
+      teheccutCompletedThisWeek,
       teheccutWeeklyGoal: this.state.teheccut?.weeklyGoal || 2,
       teheccutWeekDays,
       teheccutStreak,
