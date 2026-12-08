@@ -652,7 +652,19 @@ mainEl.addEventListener('click', (e) => {
       render();
       break;
 
-    case 'enable-reminders':
+    case 'enable-reminders': {
+      const alreadyActive =
+        store.state.settings.remindersEnabled &&
+        'Notification' in window &&
+        Notification.permission === 'granted';
+
+      if (alreadyActive) {
+        store.updateSettings({ remindersEnabled: false });
+        triggerHaptic(haptics, 10);
+        showToast('🔕 Namaz hatırlatıcısı kapatıldı.');
+        break;
+      }
+
       requestReminderPermission().then(async (perm) => {
         if (perm === 'granted') {
           store.updateSettings({ remindersEnabled: true });
@@ -662,11 +674,13 @@ mainEl.addEventListener('click', (e) => {
         } else if (perm === 'denied') {
           showToast('Tarayıcı bildirim izni kapalı; tarayıcı ayarlarından açabilirsiniz.');
         } else {
-          showToast('Bu cihazda bildirimler uygulama içi kart olarak gösterilecek.');
+          store.updateSettings({ remindersEnabled: true });
+          showToast('Namaz hatırlatıcısı uygulama içi kart olarak açıldı.');
         }
         render();
       });
       break;
+    }
 
     case 'test-sweet-reminder': {
       const sample = buildSampleSweetReminder(store.state.settings.city);
@@ -1410,6 +1424,9 @@ mainEl.addEventListener('change', (e) => {
 
   if (el.type === 'checkbox') {
     store.updateSettings({ [setting]: el.checked });
+    if (setting === 'remindersEnabled') {
+      showToast(el.checked ? '🔔 Namaz hatırlatıcısı açıldı!' : '🔕 Namaz hatırlatıcısı kapatıldı.');
+    }
   } else if (el.tagName === 'SELECT') {
     const val = setting === 'reminderMinutes' ? Number(el.value) || 15 : el.value;
     store.updateSettings({ [setting]: val });
