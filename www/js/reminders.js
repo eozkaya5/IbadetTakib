@@ -1,0 +1,224 @@
+// Tatlı & Gönül Okşayan Namaz Vakti Hatırlatıcı Motoru (PWA Notification + Uygulama İçi Kart)
+
+import { getNextPrayerCountdown } from './prayerTimes.js';
+import { getTodayStr } from './utils.js';
+
+const FIRED_KEY = 'ibadet_takip_fired_notifs_v1';
+
+const SWEET_MESSAGES = {
+  imsak: {
+    approaching: [
+      'Sabahın bereketi kapıda! {dk} dk sonra Sabah vakti giriyor. Güne Rabbinin huzurunda başlamaya ne dersin? ✨',
+      'Yeni bir gün, tertemiz bir sayfa... Sabah vaktine {dk} dk kaldı, abdestle güne nurlu başla 🌅'
+    ],
+    entered: [
+      'Günaydın güzel kalp! Sabah namazı vakti girdi. İki rekat huzur, tüm gününe nur olsun 🤍',
+      'Sabah vakti girdi! Dünya uyanmadan kalbini huzurla doldurmanın tam zamanı 🌅'
+    ],
+    prayerKey: 'sabah',
+    icon: '🌅'
+  },
+  gunes: {
+    approaching: [
+      'Güneş doğmasına {dk} dk kaldı! Sabah namazını henüz kılmadıysan şimdi tam vakti, kaçırma 🌅'
+    ],
+    entered: [
+      'Güneş doğdu! Hayırlı, bereketli ve huzurlu bir gün dileriz ☀️'
+    ],
+    prayerKey: 'sabah',
+    icon: '🌄'
+  },
+  ogle: {
+    approaching: [
+      'Günün koşturmasına küçük bir huzur molası! Öğle vaktine {dk} dk kaldı. Seccaden seni bekliyor 🌿',
+      'Biraz soluklanmaya ne dersin? {dk} dk sonra Öğle vakti giriyor, kalbine ferahlık dolsun ☀️'
+    ],
+    entered: [
+      'Öğle vakti girdi! İşlere 5 dakikalık tatlı bir ara verip kalbini ferahlatmaya ne dersin? 🕌',
+      'Haydi huzura! Öğle ezanı vakti geldi, birkaç dakika tüm yorgunluğunu alır ☀️'
+    ],
+    prayerKey: 'ogle',
+    icon: '☀️'
+  },
+  ikindi: {
+    approaching: [
+      'İkindi serinliği yaklaşıyor ({dk} dk kaldı). Günün yorgunluğunu secdede bırakmaya hazırlan 💛',
+      'Günün en bereketli anlarından biri yaklaşıyor! İkindi vaktine {dk} dk kaldı 🌤️'
+    ],
+    entered: [
+      'İkindi vakti girdi! Meleklerin şahit olduğu bu güzel vakti kaçırma, birkaç dakika huzura ayır ✨',
+      'İkindi vakti geldi! Günün yorgunluğunu tatlı bir secdeyle uğurla 🌤️'
+    ],
+    prayerKey: 'ikindi',
+    icon: '🌤️'
+  },
+  aksam: {
+    approaching: [
+      'Akşam vakti yaklaşıyor ({dk} dk kaldı). Güneş batarken kalbini şükürle aydınlatmaya hazır mısın? 🌇',
+      'Gün batımının huzuru geliyor... Akşam namazına {dk} dk kaldı, haydi abdeste 🌙'
+    ],
+    entered: [
+      'Akşam vakti girdi! Vakti dar ama bereketi bol bu güzel namaz için haydi seccadeye 🤍',
+      'Akşam ezanı vakti geldi! Günü şükürle taçlandırmanın tam zamanı 🌇'
+    ],
+    prayerKey: 'aksam',
+    icon: '🌇'
+  },
+  yatsi: {
+    approaching: [
+      'Gecenin en huzurlu buluşmasına {dk} dk kaldı! Yatsı namazıyla günü en güzel şekilde uğurla ✨',
+      'Günü huzurla kapatmaya hazır mısın? Yatsı vaktine {dk} dk kaldı 🌙'
+    ],
+    entered: [
+      'Yatsı vakti girdi! Başını yastığa gönül rahatlığıyla koymak için haydi seccadeye 🕌',
+      'Gecenin sükûneti geldi! Yatsı ve Vitir ile kalbine derin bir huzur dolsun 🌙'
+    ],
+    prayerKey: 'yatsi',
+    icon: '🌙'
+  }
+};
+
+function pickMsg(arr, seed = 0) {
+  if (!arr || arr.length === 0) return '';
+  const day = new Date().getDate();
+  return arr[(day + seed) % arr.length];
+}
+
+function getFiredMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FIRED_KEY) || '{}');
+    const today = getTodayStr();
+    // Sadece bugünün kayıtlarını tut
+    const clean = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (k.startsWith(today)) clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function markFired(id) {
+  const map = getFiredMap();
+  map[id] = true;
+  localStorage.setItem(FIRED_KEY, JSON.stringify(map));
+}
+
+/**
+ * Uygulama içi tatlış yaklaşan vakit uyarısı üretir (sıradaki vakit belirlenen dakika içindeyse).
+ */
+export function getActiveSweetReminder(cityName, leadMinutes = 20) {
+  const now = new Date();
+  const info = getNextPrayerCountdown(now, cityName);
+  const [hh, mm] = info.countdownStr.split(':').map(Number);
+  const minsLeft = hh * 60 + mm;
+
+  if (minsLeft > leadMinutes) return null;
+
+  const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
+  const template = minsLeft <= 1 ? pickMsg(pack.entered) : pickMsg(pack.approaching);
+  const message = template.replace('{dk}', String(Math.max(1, minsLeft)));
+
+  return {
+    vakitKey: info.next.key,
+    prayerKey: pack.prayerKey,
+    vakitLabel: info.next.label,
+    vakitTime: info.next.timeStr,
+    minsLeft,
+    icon: pack.icon,
+    title: minsLeft <= 1 ? `${info.next.label} Vakti Girdi!` : `${info.next.label} Vakti Yaklaşıyor`,
+    message
+  };
+}
+
+/**
+ * Tarayıcı / Telefon bildirimi gönderir (Service Worker varsa onunla, yoksa Notification API ile).
+ */
+export async function sendSweetNotification(title, body) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+  const options = {
+    body,
+    icon: './icons/icon-192.png?v=2',
+    badge: './icons/icon-192.png?v=2',
+    vibrate: [120, 60, 120],
+    tag: 'ibadet-takip-vakit',
+    renotify: true
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, options);
+        return true;
+      }
+    }
+    new Notification(title, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bildirim izni ister ve durumu döndürür.
+ */
+export async function requestReminderPermission() {
+  if (!('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'granted') return 'granted';
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return 'denied';
+  }
+}
+
+/**
+ * Her dakika çağrılır: vakit yaklaştığında veya girdiğinde 1 kez tatlı bildirim gönderir.
+ */
+export function checkAndFirePrayerReminder(settings) {
+  if (!settings?.remindersEnabled) return;
+  const lead = Number(settings.reminderMinutes) || 15;
+  const now = new Date();
+  const info = getNextPrayerCountdown(now, settings.city);
+  const [hh, mm] = info.countdownStr.split(':').map(Number);
+  const minsLeft = hh * 60 + mm;
+  const today = getTodayStr();
+  const fired = getFiredMap();
+  const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
+
+  // 1) Yaklaşıyor bildirimi (lead dk kaldığında)
+  const approachingId = `${today}_${info.next.key}_pre_${lead}`;
+  if (minsLeft > 0 && minsLeft <= lead && !fired[approachingId]) {
+    markFired(approachingId);
+    const body = pickMsg(pack.approaching).replace('{dk}', String(minsLeft));
+    sendSweetNotification(`${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`, body);
+  }
+
+  // 2) Vakit girdi bildirimi (mevcut vakit son 2 dk içinde girdiyse)
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const currDiff = nowMin - info.current.totalMinutes;
+  const enteredId = `${today}_${info.current.key}_now`;
+  if (currDiff >= 0 && currDiff <= 2 && !fired[enteredId]) {
+    markFired(enteredId);
+    const cPack = SWEET_MESSAGES[info.current.key] || SWEET_MESSAGES.ogle;
+    sendSweetNotification(`${cPack.icon} ${info.current.label} Vakti Girdi!`, pickMsg(cPack.entered));
+  }
+}
+
+/**
+ * Kullanıcının hemen görebilmesi için sıradaki vakte göre örnek tatlı bildirim üretir.
+ */
+export function buildSampleSweetReminder(cityName) {
+  const info = getNextPrayerCountdown(new Date(), cityName);
+  const [hh, mm] = info.countdownStr.split(':').map(Number);
+  const minsLeft = Math.max(1, hh * 60 + mm);
+  const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
+  const msg = pickMsg(pack.approaching, Math.floor(Math.random() * 4)).replace('{dk}', String(minsLeft));
+  return {
+    title: `${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`,
+    body: msg
+  };
+}

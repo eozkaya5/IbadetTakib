@@ -23,6 +23,7 @@ import {
 } from './utils.js';
 import { TURKEY_CITIES, getNextPrayerCountdown } from './prayerTimes.js';
 import { GUIDE_PRAYERS, RECITERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
+import { getActiveSweetReminder } from './reminders.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
@@ -50,8 +51,9 @@ function renderProgressRing(percent) {
   `;
 }
 
-function renderVakitBanner(cityName) {
+function renderVakitBanner(cityName, remindersEnabled = true) {
   const info = getNextPrayerCountdown(new Date(), cityName);
+  const notifGranted = 'Notification' in window && Notification.permission === 'granted';
   const strip = info.times
     .map((t) => {
       const isActive = t.key === info.current.key;
@@ -71,7 +73,12 @@ function renderVakitBanner(cityName) {
           <div id="live-next-label" class="vakit-next-label">${info.next.label} vaktine kalan</div>
           <div id="live-countdown" class="vakit-countdown">${info.countdownStr}</div>
         </div>
-        <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.city)} ▾</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Tatlı Namaz Bildirimleri" type="button">
+            ${remindersEnabled && notifGranted ? '🔔 Açık' : '🔔 Uyarı'}
+          </button>
+          <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.city)} ▾</button>
+        </div>
       </div>
       <div class="vakit-strip">
         ${strip}
@@ -200,7 +207,25 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         : ''
     }
 
-    ${renderVakitBanner(state.settings.city)}
+    ${renderVakitBanner(state.settings.city, state.settings.remindersEnabled)}
+
+    ${(() => {
+      if (!state.settings.remindersEnabled) return '';
+      const rem = getActiveSweetReminder(state.settings.city, Number(state.settings.reminderMinutes) || 15);
+      if (!rem) return '';
+      return `
+      <section class="sweet-reminder-card">
+        <div class="sweet-reminder-top">
+          <div class="sweet-reminder-title">${rem.icon} ${escapeHTML(rem.title)}</div>
+          <span class="badge badge-gold">${rem.vakitTime}</span>
+        </div>
+        <p class="sweet-reminder-msg">${escapeHTML(rem.message)}</p>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" data-action="open-hoca-for-prayer" data-key="${rem.prayerKey}" type="button">🕌 Hoca ile Kıl</button>
+          <button class="btn btn-soft btn-sm" data-action="quick-mark-prayer-done" data-key="${rem.prayerKey}" type="button">✓ Kıldım</button>
+        </div>
+      </section>`;
+    })()}
 
     <section class="quote-card">
       <p class="quote-text">“${escapeHTML(quote.text)}”</p>
@@ -1485,6 +1510,44 @@ export function renderSettings(state, authState) {
           <input type="checkbox" data-setting="haptics" ${s.haptics ? 'checked' : ''} />
           <span class="slider"></span>
         </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Tatlı Namaz Vakti Bildirimleri</h2>
+          <p class="card-subtitle">Vakit yaklaştığında gönül okşayan, motive edici hatırlatmalar gönderir</p>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Hatırlatıcıları Aktif Et</strong>
+          <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Bildirim izni aktif' : 'Bildirim izni için açıp onaylayın'}</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-setting="remindersEnabled" ${s.remindersEnabled ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Vakit Öncesi Uyarı Süresi</strong>
+          <span>Vakit girmeden kaç dakika önce tatlı uyarı gelsin?</span>
+        </div>
+        <select class="form-select" style="width:115px;" data-setting="reminderMinutes">
+          <option value="10" ${Number(s.reminderMinutes) === 10 ? 'selected' : ''}>10 dk önce</option>
+          <option value="15" ${Number(s.reminderMinutes) === 15 ? 'selected' : ''}>15 dk önce</option>
+          <option value="30" ${Number(s.reminderMinutes) === 30 ? 'selected' : ''}>30 dk önce</option>
+          <option value="45" ${Number(s.reminderMinutes) === 45 ? 'selected' : ''}>45 dk önce</option>
+        </select>
+      </div>
+
+      <div class="btn-row" style="margin-top:12px;">
+        <button class="btn btn-primary btn-sm" data-action="enable-reminders" type="button">🔔 Bildirim İzni Ver</button>
+        <button class="btn btn-soft btn-sm" data-action="test-sweet-reminder" type="button">✨ Örnek Uyarı Gönder</button>
       </div>
     </section>
 

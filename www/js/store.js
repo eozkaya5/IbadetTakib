@@ -63,7 +63,9 @@ function createDefaultState() {
       guideGender: 'erkek',
       guideRate: 1.05,
       guideReciter: 'maher',
-      guideMuted: false
+      guideMuted: false,
+      remindersEnabled: true,
+      reminderMinutes: 15
     }
   };
 }

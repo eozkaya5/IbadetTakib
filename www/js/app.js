@@ -21,6 +21,12 @@ import {
 } from './utils.js';
 import { getNextPrayerCountdown } from './prayerTimes.js';
 import { GUIDE_PRAYERS, getSurahAudioUrl, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
+import {
+  requestReminderPermission,
+  sendSweetNotification,
+  checkAndFirePrayerReminder,
+  buildSampleSweetReminder
+} from './reminders.js';
 import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
@@ -219,10 +225,16 @@ function render() {
 }
 
 // Canlı Geri Sayım (1 saniyede bir sadece sayaç metnini günceller)
+let lastReminderCheckMin = -1;
 setInterval(() => {
+  const now = new Date();
+  if (now.getMinutes() !== lastReminderCheckMin) {
+    lastReminderCheckMin = now.getMinutes();
+    checkAndFirePrayerReminder(store.state.settings);
+  }
   const cdEl = document.getElementById('live-countdown');
   if (!cdEl) return;
-  const info = getNextPrayerCountdown(new Date(), store.state.settings.city);
+  const info = getNextPrayerCountdown(now, store.state.settings.city);
   cdEl.textContent = info.countdownStr;
   const lblEl = document.getElementById('live-next-label');
   if (lblEl) {
@@ -638,6 +650,47 @@ mainEl.addEventListener('click', (e) => {
       if (target.dataset.subtab !== 'guide') stopGuideVoice();
       appState.namazSubTab = target.dataset.subtab;
       render();
+      break;
+
+    case 'enable-reminders':
+      requestReminderPermission().then(async (perm) => {
+        if (perm === 'granted') {
+          store.updateSettings({ remindersEnabled: true });
+          const sample = buildSampleSweetReminder(store.state.settings.city);
+          await sendSweetNotification(sample.title, sample.body);
+          showToast('🔔 Tatlı namaz hatırlatıcıları açıldı!');
+        } else if (perm === 'denied') {
+          showToast('Tarayıcı bildirim izni kapalı; tarayıcı ayarlarından açabilirsiniz.');
+        } else {
+          showToast('Bu cihazda bildirimler uygulama içi kart olarak gösterilecek.');
+        }
+        render();
+      });
+      break;
+
+    case 'test-sweet-reminder': {
+      const sample = buildSampleSweetReminder(store.state.settings.city);
+      requestReminderPermission().then(async (perm) => {
+        if (perm === 'granted') {
+          await sendSweetNotification(sample.title, sample.body);
+          showToast(sample.body);
+        } else {
+          showToast(`${sample.title}: ${sample.body}`);
+        }
+      });
+      break;
+    }
+
+    case 'open-hoca-for-prayer':
+      appState.guide.prayerKey = target.dataset.key || 'sabah';
+      appState.namazSubTab = 'guide';
+      setTab('namaz');
+      break;
+
+    case 'quick-mark-prayer-done':
+      store.setDailyPrayerStatus(getTodayStr(), target.dataset.key, 'done');
+      triggerHaptic(haptics, 16);
+      showToast('Allah kabul etsin! Namaz kılındı olarak işaretlendi ✓', true);
       break;
 
     case 'open-hoca-guide':
@@ -1353,7 +1406,8 @@ mainEl.addEventListener('change', (e) => {
   if (el.type === 'checkbox') {
     store.updateSettings({ [setting]: el.checked });
   } else if (el.tagName === 'SELECT') {
-    store.updateSettings({ [setting]: el.value });
+    const val = setting === 'reminderMinutes' ? Number(el.value) || 15 : el.value;
+    store.updateSettings({ [setting]: val });
   } else if (el.type === 'number') {
     const val = Math.max(1, Math.min(60, Number(el.value) || 6));
     store.updateSettings({ [setting]: val });
