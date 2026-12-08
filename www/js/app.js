@@ -658,7 +658,7 @@ mainEl.addEventListener('click', (e) => {
           store.updateSettings({ remindersEnabled: true });
           const sample = buildSampleSweetReminder(store.state.settings.city);
           await sendSweetNotification(sample.title, sample.body);
-          showToast('🔔 Tatlı namaz hatırlatıcıları açıldı!');
+          showToast('🔔 Namaz hatırlatıcısı açıldı!');
         } else if (perm === 'denied') {
           showToast('Tarayıcı bildirim izni kapalı; tarayıcı ayarlarından açabilirsiniz.');
         } else {

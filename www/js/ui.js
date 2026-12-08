@@ -74,7 +74,7 @@ function renderVakitBanner(cityName, remindersEnabled = true) {
           <div id="live-countdown" class="vakit-countdown">${info.countdownStr}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Tatlı Namaz Bildirimleri" type="button">
+          <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Namaz Vakti Bildirimleri" type="button">
             ${remindersEnabled && notifGranted ? '🔔 Açık' : '🔔 Uyarı'}
           </button>
           <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.city)} ▾</button>
@@ -1516,7 +1516,7 @@ export function renderSettings(state, authState) {
     <section class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Tatlı Namaz Vakti Bildirimleri</h2>
+          <h2 class="card-title">Namaz Vakti Bildirimleri</h2>
           <p class="card-subtitle">Vakit yaklaştığında gönül okşayan, motive edici hatırlatmalar gönderir</p>
         </div>
       </div>
@@ -1535,7 +1535,7 @@ export function renderSettings(state, authState) {
       <div class="setting-row">
         <div class="setting-info">
           <strong>Vakit Öncesi Uyarı Süresi</strong>
-          <span>Vakit girmeden kaç dakika önce tatlı uyarı gelsin?</span>
+          <span>Vakit girmeden kaç dakika önce hatırlatma gelsin?</span>
         </div>
         <select class="form-select" style="width:115px;" data-setting="reminderMinutes">
           <option value="10" ${Number(s.reminderMinutes) === 10 ? 'selected' : ''}>10 dk önce</option>
