@@ -1843,6 +1843,7 @@ let widgetDrag = null;
 
 function clearDragVisuals() {
   if (widgetDrag?.ghostEl) widgetDrag.ghostEl.remove();
+  document.querySelectorAll('.widget-drag-ghost').forEach((n) => n.remove());
   mainEl.querySelectorAll('.dragging, .drop-target').forEach((n) => n.classList.remove('dragging', 'drop-target'));
 }
 
@@ -1910,8 +1911,8 @@ window.addEventListener('pointermove', (e) => {
 function finishWidgetDrag(e) {
   if (!widgetDrag) return;
   const d = widgetDrag;
-  widgetDrag = null;
   clearDragVisuals();
+  widgetDrag = null;
   if (!d.started) return;
 
   appState.widget._suppressClick = true;

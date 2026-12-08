@@ -2269,9 +2269,9 @@ html, body {
 
 .lock-phone-shell {
   width: 100%;
-  max-width: 346px;
-  aspect-ratio: 9 / 19.5;
-  border-radius: 36px;
+  max-width: 326px;
+  aspect-ratio: 9 / 16.2;
+  border-radius: 34px;
   padding: 12px 12px 16px;
   color: #ffffff;
   position: relative;
