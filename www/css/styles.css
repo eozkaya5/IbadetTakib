@@ -2388,6 +2388,8 @@ html, body {
 }
 
 .lock-widget-box {
+  min-width: 0;
+  overflow: hidden;
   background: rgba(14, 28, 44, 0.72);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);

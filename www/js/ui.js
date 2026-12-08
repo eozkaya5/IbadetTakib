@@ -1750,7 +1750,7 @@ function buildLockStyleContext(state, summary, widgetState) {
 
 function buildLockDockMarkup({ snap, cfg, glassFill, interactive = true, selectedSlot = null }) {
   const colTemplate = cfg.slots
-    .map((id) => (WIDGET_CATALOG.find((item) => item.id === id)?.size === 'wide' ? '2.15fr' : '1fr'))
+    .map((id) => (WIDGET_CATALOG.find((item) => item.id === id)?.size === 'wide' ? 'minmax(0, 2.15fr)' : 'minmax(0, 1fr)'))
     .join(' ');
 
   const slotHtmlList = cfg.slots
