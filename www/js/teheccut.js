@@ -1,34 +1,83 @@
 // Teheccüt (Seher & Gece İbadeti) Asistanı: Ayet/Hadisler, Teşvik Bildirimleri, Başucu Sesi ve Takvim (.ics)
 
 import { getTahajjudInfo } from './prayerTimes.js';
+import { getHijriDate } from './islamic.js';
 import { formatDurationTR } from './reminders.js';
 
 export const TEHECCUT_INSPIRATIONS = [
   {
     text: 'Gecenin bir kısmında da sana mahsus nafile olmak üzere uyanık olup Kur’an ile teheccüt namazı kıl; umulur ki Rabbin seni Makâm-ı Mahmûd’a ulaştırır.',
-    source: 'İsrâ Suresi, 79'
+    source: 'İsrâ Suresi, 79',
+    reflection: 'Bu gece seccadeye adım atarak Rabbimizin övdüğü kullar arasına katıldın; kalbine sükûnet ve gününe bereket dolsun.'
   },
   {
     text: 'Rabbimiz her gecenin son üçte birinde rahmetiyle tecelli eder ve: “Bana dua eden yok mu kabul edeyim, isteyen yok mu vereyim, bağışlanma dileyen yok mu bağışlayayım?” buyurur.',
-    source: 'Buhârî, Teheccüd 14; Müslim'
-  },
-  {
-    text: 'Gece namazına (teheccüde) devam edin; zira o sizden önceki salihlerin yoludur, Rabbinize yakınlıktır ve günahlara kefarettir.',
-    source: 'Tirmizî, Deavât 101'
+    source: 'Buhârî, Teheccüd 14; Müslim',
+    reflection: 'Şu an icabet kapısının en açık olduğu vakitlerden biri; ettiğin her dua geri çevrilmeyecektir, gönlün ferah olsun.'
   },
   {
     text: 'Onların yanları yataklarından uzaklaşır; korku ve ümit içinde Rablerine dua ederler ve kendilerine verdiğimiz rızıktan infak ederler.',
-    source: 'Secde Suresi, 16'
+    source: 'Secde Suresi, 16',
+    reflection: 'Sıcak yatağını bırakıp kalktığın bu secde, dünyadaki bütün telaşlardan daha kıymetlidir.'
+  },
+  {
+    text: 'Hiç kimse, yaptıklarına karşılık olarak onlar için saklanan göz aydınlığını (cennet nimetlerini) bilemez.',
+    source: 'Secde Suresi, 17',
+    reflection: 'Gece karanlığında kimse görmezken kıldığın bu namazın karşılığı Rabbimizin katında gizli bir müjde olarak saklanır.'
+  },
+  {
+    text: 'Gece namazına (teheccüde) devam edin; zira o sizden önceki salihlerin yoludur, Rabbinize yakınlıktır ve günahlara kefarettir.',
+    source: 'Tirmizî, Deavât 101',
+    reflection: 'Az da olsa devamlı kılınan her seher namazı kalbini arındırır ve seni Allah’a bir adım daha yaklaştırır.'
   },
   {
     text: 'Onlar geceleri pek az uyurlar, seher vakitlerinde de Rablerinden bağışlanma dilerlerdi.',
-    source: 'Zâriyât Suresi, 17-18'
+    source: 'Zâriyât Suresi, 17-18',
+    reflection: 'Seherde dökülen bir “Estağfirullah”, bütün yükleri hafifletmeye yeter; gönlünü huzura bırak.'
   },
   {
     text: 'Farz namazlardan sonra en faziletli namaz, gece yarısından sonra kılınan teheccüt namazıdır.',
-    source: 'Müslim, Sıyâm 202'
+    source: 'Müslim, Sıyâm 202',
+    reflection: 'Nafilelerin zirvesinde durdun; bu iki rekât bütün gününün kalkanı ve nuru olsun.'
+  },
+  {
+    text: 'Mü’minin şerefi gece namazındadır; izzeti ise insanlara muhtaç olmamaktadır.',
+    source: 'Hâkim, Müstedrek; Taberânî',
+    reflection: 'Seher vakti ayağa kalkabilen kalp, gündüz hiçbir darlık karşısında yalnız kalmaz.'
+  },
+  {
+    text: 'Rahmân’ın has kulları, Rablerine secde ederek ve kıyama durarak gecelerler.',
+    source: 'Furkân Suresi, 64',
+    reflection: 'Kur’an’da “Rahmân’ın kulları” diye övülen bu güzel zümreye selam olsun — Rabbim daim eylesin.'
+  },
+  {
+    text: 'Ey örtüsüne bürünen! Gecenin birazı hariç kalk namaz kıl; şüphesiz gece kalkışı kalbe daha iyi işler ve sözün en sağlam olduğu vakittir.',
+    source: 'Müzzemmil Suresi, 1-6',
+    reflection: 'Gecenin sessizliğinde Kur’an okumak ve secde etmek ruha en derin şifayı verir.'
+  },
+  {
+    text: 'Kim gece uyanır da ailesini de uyandırır ve iki rekât namaz kılarlarsa, Allah’ı çok zikreden erkek ve kadınlardan yazılırlar.',
+    source: 'Ebû Dâvûd, Tatavvu 18; İbn Mâce',
+    reflection: 'Uykudan fedakârlık edip kıldığın bu iki rekât bile Allah katında çok zikredenlerin defterine yazılmana vesiledir.'
+  },
+  {
+    text: 'Allah katında amellerin en sevimlisi, az da olsa devamlı olanıdır.',
+    source: 'Buhârî, Rikâk 18; Müslim',
+    reflection: 'Kendini hiç zorlama; 2 rekâtlık bu güzel istikrar zamanla kalbinin en tatlı alışkanlığına dönüşecek.'
   }
 ];
+
+export const TEHECCUT_SERIES_TARGETS = [
+  { days: 3, label: '3 Gece', badge: '🌱 İlk Kıvılcım (3 Gece)', next: 7 },
+  { days: 7, label: '7 Gece', badge: '🌟 Seher Muhafızı (7 Gece)', next: 14 },
+  { days: 14, label: '14 Gece', badge: '🌙 Nur Halkası (14 Gece)', next: 21 },
+  { days: 21, label: '21 Gece', badge: '✨ Kalp Dirilişi (21 Gece)', next: 40 },
+  { days: 40, label: '40 Gece', badge: '👑 Erbaîn-i Seher Mührü (40 Gece)', next: 40 }
+];
+
+export function getNextTeheccutBlessing(seed = 0) {
+  return TEHECCUT_INSPIRATIONS[Math.abs(Number(seed) || 0) % TEHECCUT_INSPIRATIONS.length];
+}
 
 export const TEHECCUT_WAKE_MODES = [
   { id: 'last_third', label: 'Son Üçte Bir (Sünnet)', short: 'Sülüs-i Ahir' },
@@ -303,3 +352,94 @@ class TeheccutAlarmEngine {
 }
 
 export const teheccutAlarm = new TeheccutAlarmEngine();
+
+/**
+ * Seri tamamlandığında indirilebilir manevi "Seher Başarı Beratı" PNG kartı (1080×1350) üretir.
+ */
+export async function generateTeheccutCertificatePNG({ milestone, summary, settings }) {
+  const W = 1080;
+  const H = 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // Derin gece gökyüzü gradyanı
+  const grad = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  grad.addColorStop(0, '#050c18');
+  grad.addColorStop(0.5, '#0e223d');
+  grad.addColorStop(1, '#102f44');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Altın kenar çerçevesi
+  ctx.strokeStyle = 'rgba(240, 195, 94, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(48, 48, W - 96, H - 96);
+  ctx.strokeStyle = 'rgba(240, 195, 94, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(68, 68, W - 136, H - 136);
+
+  // Üst yıldız & hilal madalyonu
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(W / 2, 230, 86, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(240, 195, 94, 0.14)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#F5CE73';
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = '700 72px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('🌙', W / 2, 255);
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#F5CE73';
+  ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('İBADET TAKİP • MANEVİ SEHER BERATI', W / 2, 375);
+
+  const days = milestone?.targetDays || summary?.teheccutSeriesTarget || 7;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 66px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${days} Gecelik Teheccüt Serisi`, W / 2, 470);
+
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = '700 38px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(milestone?.badgeTitle || `🌟 ${days} Gece Seher Muhafızı`, W / 2, 540);
+
+  // İstatistik kutusu
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fillRect(110, 610, W - 220, 180);
+  ctx.strokeStyle = 'rgba(240, 195, 94, 0.35)';
+  ctx.strokeRect(110, 610, W - 220, 180);
+
+  const streakVal = milestone?.streak || summary?.teheccutStreak || days;
+  const totalRak = milestone?.totalRakats || summary?.teheccutTotalRakats || days * 2;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${streakVal} Gece`, W / 2 - 220, 695);
+  ctx.fillText(`${totalRak} Rekât`, W / 2 + 220, 695);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('KESİNTİSİZ SERİ', W / 2 - 220, 745);
+  ctx.fillText('TOPLAM TEHECCÜT', W / 2 + 220, 745);
+
+  // Ayet
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.font = 'italic 600 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('“Hiç kimse, yaptıklarına karşılık olarak onlar için', W / 2, 910);
+  ctx.fillText('saklanan göz aydınlığını bilemez.”', W / 2, 955);
+  ctx.fillStyle = '#F5CE73';
+  ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('— Secde Suresi, 17', W / 2, 1015);
+
+  const hijri = getHijriDate(new Date());
+  const city = settings?.city || 'İstanbul';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${city}  •  ${hijri.formatted || new Date().toLocaleDateString('tr-TR')}`, W / 2, 1210);
+
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+}

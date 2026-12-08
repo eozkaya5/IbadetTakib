@@ -31,7 +31,14 @@ import {
   updateLockScreenPrayerBar,
   clearLockScreenPrayerBar
 } from './reminders.js';
-import { buildTeheccutNotification, downloadTeheccutICS, teheccutAlarm } from './teheccut.js';
+import {
+  TEHECCUT_SERIES_TARGETS,
+  buildTeheccutNotification,
+  downloadTeheccutICS,
+  teheccutAlarm,
+  getNextTeheccutBlessing,
+  generateTeheccutCertificatePNG
+} from './teheccut.js';
 import {
   DEFAULT_WIDGET_CONFIG,
   WIDGET_CATALOG,
@@ -53,6 +60,8 @@ import {
   renderLiveLockScreenOverlay,
   renderApplyLockScreenModal,
   renderTeheccutNightstand,
+  renderTeheccutBlessingModal,
+  renderTeheccutSeriesCelebrationModal,
   renderAuthModal,
   renderProfileModal,
   renderFirebaseSetupModal,
@@ -94,6 +103,7 @@ const appState = {
   },
   teheccut: {
     quoteOffset: 0,
+    blessingSeed: 0,
     previewKind: 'wake_call',
     nightstandActive: false,
     alarmRinging: false,
@@ -855,6 +865,66 @@ function openFastDebt() {
   });
 }
 
+function downloadSeriesCertificate(milestone, summary) {
+  generateTeheccutCertificatePNG({ milestone, summary, settings: store.state.settings })
+    .then((blob) => {
+      if (!blob) throw new Error('Berat oluşturulamadı.');
+      triggerBlobDownload(blob, `ibadet-takip-teheccut-berati-${milestone?.targetDays || 7}g.png`);
+      triggerHaptic(store.state.settings.haptics, 18);
+      showToast('🏅 Teheccüt Başarı Beratı (PNG) indirildi!');
+    })
+    .catch((err) => {
+      showToast(err?.message || 'Berat oluşturulamadı.');
+    });
+}
+
+function openTeheccutSeriesCelebration(milestone, summary, blessing) {
+  const tierMeta = TEHECCUT_SERIES_TARGETS.find((t) => t.days === milestone.targetDays);
+  const nextTarget = tierMeta?.next || 40;
+  openModal(
+    'Teheccüt Serisi Tamamlandı!',
+    renderTeheccutSeriesCelebrationModal({ milestone, blessing, summary, nextTarget }),
+    () => {
+      document.getElementById('btn-download-series-cert')?.addEventListener('click', () => {
+        downloadSeriesCertificate(milestone, summary);
+      });
+      document.getElementById('btn-upgrade-series-target')?.addEventListener('click', () => {
+        store.setTeheccutSeriesTarget(nextTarget);
+        closeModal();
+        appState.namazSubTab = 'teheccut';
+        setTab('namaz');
+        showToast(`🚀 Yeni seri hedefi: ${nextTarget} gece! Allah muvaffak kılsın ✨`);
+      });
+      document.getElementById('btn-series-celebrate-close')?.addEventListener('click', closeModal);
+    }
+  );
+}
+
+function handleTeheccutLogged({ rakats = 2, note = '' } = {}) {
+  const res = store.recordTeheccut({ date: getTodayStr(), rakats, note });
+  appState.teheccut.blessingSeed = (appState.teheccut.blessingSeed || 0) + 1;
+  const blessing = getNextTeheccutBlessing(appState.teheccut.blessingSeed);
+  triggerHaptic(store.state.settings.haptics, 26);
+
+  if (res.seriesCompleted) {
+    openTeheccutSeriesCelebration(res.seriesCompleted, res.summary, blessing);
+    return;
+  }
+
+  openModal(
+    'Allah Kabul Etsin ✨',
+    renderTeheccutBlessingModal({ rakats, blessing, summary: res.summary }),
+    () => {
+      document.getElementById('btn-blessing-goto-detail')?.addEventListener('click', () => {
+        closeModal();
+        appState.namazSubTab = 'teheccut';
+        setTab('namaz');
+      });
+      document.getElementById('btn-blessing-close')?.addEventListener('click', closeModal);
+    }
+  );
+}
+
 // Ana İçerik Olay Delegasyonu
 mainEl.addEventListener('click', (e) => {
   const target = e.target.closest('[data-action]');
@@ -1035,12 +1105,13 @@ mainEl.addEventListener('click', (e) => {
       stopGuideVoice();
       if (pKey === 'teheccut') {
         const rk = appState.guide.activeOption?.rakats || 2;
-        store.recordTeheccut({ date: getTodayStr(), rakats: rk, note: 'Hoca eşliğinde' });
-        showToast(`🌌 ${rk} rekât Teheccüt kaydedildi. Allah kabul etsin ✨`, true);
-      } else {
-        store.setDailyPrayerStatus(getTodayStr(), pKey, 'done');
-        showToast('Namaz kılındı olarak kaydedildi. Allah kabul etsin ✓', true);
+        appState.guide.activeOption = null;
+        appState.guide.steps = [];
+        handleTeheccutLogged({ rakats: rk, note: 'Hoca eşliğinde' });
+        break;
       }
+      store.setDailyPrayerStatus(getTodayStr(), pKey, 'done');
+      showToast('Namaz kılındı olarak kaydedildi. Allah kabul etsin ✓', true);
       triggerHaptic(haptics, 22);
       appState.guide.activeOption = null;
       appState.guide.steps = [];
@@ -1121,19 +1192,42 @@ mainEl.addEventListener('click', (e) => {
       break;
     }
 
-    case 'set-teheccut-goal': {
-      const g = Number(target.dataset.goal) || 2;
-      store.setTeheccutWeeklyGoal(g);
-      triggerHaptic(haptics, 8);
-      showToast(`Haftalık Teheccüt hedefi ${g} gece olarak ayarlandı ✓`);
+    case 'set-teheccut-series': {
+      const days = Number(target.dataset.days) || 7;
+      store.setTeheccutSeriesTarget(days);
+      triggerHaptic(haptics, 10);
+      showToast(`🔥 Teheccüt seri hedefi ${days} gece olarak ayarlandı ✓`);
       break;
     }
 
     case 'log-teheccut': {
       const rk = Number(target.dataset.rakats) || 2;
-      store.recordTeheccut({ date: getTodayStr(), rakats: rk });
-      triggerHaptic(haptics, 24);
-      showToast(`🌌 +${rk} rekât Teheccüt kaydedildi! Allah kabul etsin ✨`, true);
+      handleTeheccutLogged({ rakats: rk });
+      break;
+    }
+
+    case 'open-latest-teheccut-celebration': {
+      const summary = store.getSummary();
+      const milestone =
+        summary.teheccutSeriesHistory?.[0] || {
+          targetDays: summary.teheccutSeriesTarget || 7,
+          streak: summary.teheccutStreak,
+          totalRakats: summary.teheccutTotalRakats,
+          badgeTitle: `🌟 ${summary.teheccutSeriesTarget || 7} Gece Seher Nişanı`
+        };
+      const blessing = getNextTeheccutBlessing(appState.teheccut.blessingSeed);
+      openTeheccutSeriesCelebration(milestone, summary, blessing);
+      break;
+    }
+
+    case 'download-teheccut-cert': {
+      const summary = store.getSummary();
+      const sid = target.dataset.seriesId;
+      const milestone =
+        (summary.teheccutSeriesHistory || []).find((h) => h.id === sid) ||
+        summary.teheccutSeriesHistory?.[0] ||
+        null;
+      downloadSeriesCertificate(milestone, summary);
       break;
     }
 
@@ -1936,8 +2030,7 @@ nightstandEl.addEventListener('click', (e) => {
     appState.teheccut.nightstandActive = false;
     teheccutAlarm.stopRinging();
     teheccutAlarm.releaseWakeLock();
-    store.recordTeheccut({ date: getTodayStr(), rakats: 2, note: 'Seher vakti' });
-    showToast('🌌 2 rekât Teheccüt kaydedildi! Allah kabul etsin ✨', true);
+    handleTeheccutLogged({ rakats: 2, note: 'Seher vakti' });
   } else if (action === 'exit-teheccut-nightstand') {
     appState.teheccut.alarmRinging = false;
     appState.teheccut.nightstandActive = false;

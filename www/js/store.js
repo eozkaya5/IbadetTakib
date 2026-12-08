@@ -56,7 +56,11 @@ function createDefaultState() {
     teheccut: {
       records: [], // [{ id, date, rakats, note, createdAt }]
       totalRakats: 0,
-      weeklyGoal: 2
+      weeklyGoal: 2,
+      seriesTarget: 7, // 3 | 7 | 14 | 21 | 40
+      bestStreak: 0,
+      completedSeriesCount: 0,
+      seriesHistory: [] // [{ id, targetDays, streak, rakats, badgeTitle, completedAt }]
     },
     logs: [], // { id, category, action, detail, delta, timestamp }
     settings: {
@@ -180,7 +184,11 @@ class IbadetStore {
       teheccut: {
         records: Array.isArray(data?.teheccut?.records) ? data.teheccut.records : [],
         totalRakats: Math.max(0, Number(data?.teheccut?.totalRakats) || 0),
-        weeklyGoal: Math.max(1, Math.min(7, Number(data?.teheccut?.weeklyGoal) || 2))
+        weeklyGoal: Math.max(1, Math.min(7, Number(data?.teheccut?.weeklyGoal) || 2)),
+        seriesTarget: Math.max(3, Math.min(90, Number(data?.teheccut?.seriesTarget) || 7)),
+        bestStreak: Math.max(0, Number(data?.teheccut?.bestStreak) || 0),
+        completedSeriesCount: Math.max(0, Number(data?.teheccut?.completedSeriesCount) || 0),
+        seriesHistory: Array.isArray(data?.teheccut?.seriesHistory) ? data.teheccut.seriesHistory : []
       },
       logs: Array.isArray(data?.logs) ? data.logs.slice(0, MAX_LOGS) : [],
       settings: {
@@ -954,8 +962,45 @@ class IbadetStore {
     this.state.teheccut.records.unshift(entry);
     this.state.teheccut.totalRakats = (this.state.teheccut.totalRakats || 0) + cleanRakats;
     this._addLog('teheccut', 'Teheccüt Kılındı', `${cleanRakats} rekat seher namazı`, 0);
+
+    const summaryAfter = this.getSummary();
+    this.state.teheccut.bestStreak = Math.max(this.state.teheccut.bestStreak || 0, summaryAfter.teheccutStreak);
+
+    const target = this.state.teheccut.seriesTarget || 7;
+    const badgeMap = {
+      3: '🌱 İlk Kıvılcım (3 Gece)',
+      7: '🌟 Seher Muhafızı (7 Gece)',
+      14: '🌙 Nur Halkası (14 Gece)',
+      21: '✨ Kalp Dirilişi (21 Gece)',
+      40: '👑 Erbaîn-i Seher Mührü (40 Gece)'
+    };
+    let seriesCompleted = null;
+    const alreadyAwarded = (this.state.teheccut.seriesHistory || []).some(
+      (h) => h.targetDays === target && h.streak === summaryAfter.teheccutStreak
+    );
+    if (summaryAfter.teheccutStreak >= target && !alreadyAwarded) {
+      seriesCompleted = {
+        id: `ser_${Date.now()}`,
+        targetDays: target,
+        streak: summaryAfter.teheccutStreak,
+        totalRakats: this.state.teheccut.totalRakats,
+        badgeTitle: badgeMap[target] || `🏅 ${target} Gece Seher Nişanı`,
+        completedAt: new Date().toISOString()
+      };
+      if (!Array.isArray(this.state.teheccut.seriesHistory)) this.state.teheccut.seriesHistory = [];
+      this.state.teheccut.seriesHistory.unshift(seriesCompleted);
+      this.state.teheccut.completedSeriesCount = (this.state.teheccut.completedSeriesCount || 0) + 1;
+      this._addLog('teheccut', 'Seri Tamamlandı', `${seriesCompleted.badgeTitle}`, 0);
+    }
+
     this._notify();
-    return entry;
+    return { entry, summary: this.getSummary(), seriesCompleted };
+  }
+
+  setTeheccutSeriesTarget(days) {
+    const clean = Math.max(3, Math.min(90, Math.round(Number(days) || 7)));
+    this.state.teheccut.seriesTarget = clean;
+    this._notify();
   }
 
   deleteTeheccutRecord(id) {
@@ -1071,23 +1116,50 @@ class IbadetStore {
       .filter((l) => l.category === 'namaz' && l.delta < 0 && l.timestamp.startsWith(today))
       .reduce((acc, l) => acc + Math.abs(l.delta), 0);
 
-    // Teheccüt özet istatistikleri
+    // Teheccüt özet, haftalık takvim (Pzt-Paz) ve seri istatistikleri
     const tehRecords = this.state.teheccut?.records || [];
     const tehDatesSet = new Set(tehRecords.map((r) => r.date));
+    const rakatsByDate = {};
+    for (const r of tehRecords) {
+      rakatsByDate[r.date] = (rakatsByDate[r.date] || 0) + (Number(r.rakats) || 2);
+    }
     const teheccutDoneTonight = tehDatesSet.has(today);
     const teheccutTotalNights = tehDatesSet.size;
     const teheccutTotalRakats = tehRecords.reduce((acc, r) => acc + (Number(r.rakats) || 2), 0);
-    const last7Dates = new Set(getDateRangeISO(shiftDateISO(today, -6), today, 7));
+
+    const nowD = new Date();
+    const monOffset = (nowD.getDay() + 6) % 7;
+    const monIso = shiftDateISO(today, -monOffset);
+    const weekShort = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+    const teheccutWeekDays = [];
     let teheccutThisWeek = 0;
-    for (const d of tehDatesSet) {
-      if (last7Dates.has(d)) teheccutThisWeek++;
+    for (let i = 0; i < 7; i++) {
+      const iso = shiftDateISO(monIso, i);
+      const done = Boolean(rakatsByDate[iso]);
+      if (done) teheccutThisWeek++;
+      teheccutWeekDays.push({
+        iso,
+        shortLabel: weekShort[i],
+        dayNum: Number(iso.slice(8, 10)),
+        done,
+        isToday: iso === today,
+        isFuture: iso > today,
+        rakats: rakatsByDate[iso] || 0
+      });
     }
+
     let teheccutStreak = 0;
     let cursor = teheccutDoneTonight ? today : shiftDateISO(today, -1);
     while (tehDatesSet.has(cursor) && teheccutStreak < 365) {
       teheccutStreak++;
       cursor = shiftDateISO(cursor, -1);
     }
+
+    const teheccutSeriesTarget = this.state.teheccut?.seriesTarget || 7;
+    const teheccutSeriesProgress = Math.min(teheccutSeriesTarget, teheccutStreak);
+    const teheccutSeriesPct = Math.min(100, Math.round((teheccutSeriesProgress / Math.max(1, teheccutSeriesTarget)) * 100));
+    const teheccutBestStreak = Math.max(this.state.teheccut?.bestStreak || 0, teheccutStreak);
+
     let teheccutTier = 'Niyet Aşamasında';
     if (teheccutTotalNights >= 30) teheccutTier = 'Teheccüt Ehli';
     else if (teheccutTotalNights >= 15) teheccutTier = 'Seher Yıldızı';
@@ -1115,7 +1187,14 @@ class IbadetStore {
       teheccutTotalRakats,
       teheccutThisWeek,
       teheccutWeeklyGoal: this.state.teheccut?.weeklyGoal || 2,
+      teheccutWeekDays,
       teheccutStreak,
+      teheccutBestStreak,
+      teheccutSeriesTarget,
+      teheccutSeriesProgress,
+      teheccutSeriesPct,
+      teheccutCompletedSeriesCount: this.state.teheccut?.completedSeriesCount || 0,
+      teheccutSeriesHistory: this.state.teheccut?.seriesHistory || [],
       teheccutTier
     };
   }

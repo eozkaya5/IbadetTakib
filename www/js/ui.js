@@ -27,6 +27,7 @@ import { getActiveSweetReminder, formatDurationTR } from './reminders.js';
 import {
   TEHECCUT_WAKE_MODES,
   TEHECCUT_TONES,
+  TEHECCUT_SERIES_TARGETS,
   getTahajjudInspiration,
   buildTeheccutNotification
 } from './teheccut.js';
@@ -245,31 +246,52 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
     ${(() => {
       const s = state.settings;
       const tInfo = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
-      const weekGoal = summary.teheccutWeeklyGoal || 2;
-      const weekDone = summary.teheccutThisWeek || 0;
-      const badgeTxt = summary.teheccutDoneTonight
-        ? '✓ Bu gece kılındı'
-        : (tInfo.isInLastThird ? '✨ Şu An Seher Vakti!' : `⏰ Uyanış ${tInfo.targetWakeStr}`);
-      const subTxt = summary.teheccutDoneTonight
-        ? `Seri: ${summary.teheccutStreak} gece • ${summary.teheccutTier}`
+      const weekRows = (summary.teheccutWeekDays || [])
+        .map((d) => {
+          const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
+          return `
+            <div class="${cls}" title="${d.iso}">
+              <span class="teheccut-day-lbl">${d.shortLabel}</span>
+              <span class="teheccut-day-icon">${d.done ? '🌙' : (d.isToday ? '•' : '·')}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      const seriesTarget = summary.teheccutSeriesTarget || 7;
+      const seriesProg = summary.teheccutSeriesProgress || 0;
+      const seriesPct = summary.teheccutSeriesPct || 0;
+      const statusHeadline = summary.teheccutDoneTonight
+        ? `✓ Bu gece kılındı • 🔥 ${summary.teheccutStreak} gece seri`
         : (tInfo.isInLastThird
-            ? `İmsak (${tInfo.nightEndStr}) öncesi ${formatDurationTR(tInfo.minutesToImsak)} kaldı`
-            : `Son Üçte Bir: ${tInfo.lastThirdStartStr} • Önerilen uyku: ${tInfo.suggestedSleepStr}`);
+            ? `✨ Şu An Seher Vakti! İmsak ${tInfo.nightEndStr}`
+            : `⏰ Uyanış ${tInfo.targetWakeStr} • Uyku ${tInfo.suggestedSleepStr}`);
+
       return `
       <section class="teheccut-dash-card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
           <div style="min-width:0;">
-            <div style="font-size:0.72rem;font-weight:750;color:#F5CE73;text-transform:uppercase;letter-spacing:0.04em;">
-              🌌 Teheccüt &amp; Seher Asistanı
+            <div style="font-size:0.7rem;font-weight:750;color:#F5CE73;text-transform:uppercase;letter-spacing:0.04em;">
+              🌌 TEHECCÜT SERİSİ &amp; HAFTALIK TAKİP
             </div>
-            <div style="font-size:0.98rem;font-weight:800;margin-top:2px;">${badgeTxt}</div>
-            <div style="font-size:0.76rem;color:rgba(255,255,255,0.78);margin-top:3px;">${subTxt}</div>
+            <div style="font-size:0.95rem;font-weight:800;margin-top:2px;">${statusHeadline}</div>
           </div>
-          <span class="badge badge-gold" style="flex-shrink:0;">${weekDone}/${weekGoal} hafta</span>
+          <span class="badge badge-gold" style="flex-shrink:0;">🔥 ${seriesProg}/${seriesTarget} Seri</span>
         </div>
-        <div class="btn-row" style="margin-top:11px;">
-          <button class="btn btn-gold btn-sm" data-action="open-teheccut" type="button">🌙 Uyanış &amp; Bildirimler</button>
-          <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât Kıldım</button>
+
+        <div class="teheccut-week-strip">${weekRows}</div>
+
+        <div class="progress-bar-track" style="height:6px;background:rgba(255,255,255,0.12);margin-bottom:6px;">
+          <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:0.7rem;color:rgba(255,255,255,0.74);margin-bottom:10px;">
+          <span>Bu hafta: ${summary.teheccutThisWeek}/7 gece (${summary.teheccutTier})</span>
+          <span>En iyi: ${summary.teheccutBestStreak} gece</span>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-gold btn-sm" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât Kıldım</button>
+          <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="open-teheccut" type="button">📊 Seri Detayına Git →</button>
         </div>
       </section>`;
     })()}
@@ -2203,9 +2225,44 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
     return `<button class="chip ${active ? 'active' : ''}" data-action="set-teheccut-tone" data-tone="${tn.id}" type="button">${escapeHTML(tn.label)}</button>`;
   }).join('');
 
-  const weekGoalChips = [1, 2, 3, 5, 7].map((n) => `
-    <button class="preset-btn ${weekGoal === n ? 'active' : ''}" data-action="set-teheccut-goal" data-goal="${n}" type="button">${n} Gece</button>
+  const seriesTarget = summary.teheccutSeriesTarget || 7;
+  const seriesProg = summary.teheccutSeriesProgress || 0;
+  const seriesPct = summary.teheccutSeriesPct || 0;
+
+  const seriesGoalChips = TEHECCUT_SERIES_TARGETS.map((st) => `
+    <button class="preset-btn ${seriesTarget === st.days ? 'active' : ''}" data-action="set-teheccut-series" data-days="${st.days}" type="button">${st.label}</button>
   `).join('');
+
+  const weekDaysHtml = (summary.teheccutWeekDays || [])
+    .map((d) => {
+      const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
+      return `
+        <div class="${cls}" title="${d.iso}">
+          <span class="teheccut-day-lbl">${d.shortLabel}</span>
+          <span class="teheccut-day-icon">${d.done ? '🌙' : (d.isToday ? '•' : '·')}</span>
+          <span style="font-size:0.56rem;opacity:0.7;">${d.done ? `${d.rakats}r` : d.dayNum}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const earnedBadgesHtml = (summary.teheccutSeriesHistory || [])
+    .slice(0, 5)
+    .map(
+      (h) => `
+      <div class="list-item">
+        <div class="list-item-main">
+          <div class="list-item-title">
+            <span>${escapeHTML(h.badgeTitle || `${h.targetDays} Gece Serisi`)}</span>
+            <span class="badge badge-gold">${formatDateTR(h.completedAt.slice(0, 10))}</span>
+          </div>
+          <div class="list-item-sub">${h.streak} kesintisiz gece • ${formatNumber(h.totalRakats)} toplam rekât</div>
+        </div>
+        <button class="btn btn-soft btn-sm" data-action="download-teheccut-cert" data-series-id="${escapeHTML(h.id)}" type="button">🏅 Berat</button>
+      </div>
+    `
+    )
+    .join('');
 
   const notifPreviewTabs = [
     { id: 'sleep_prep', label: '🌙 Akşam Niyet' },
@@ -2346,18 +2403,21 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
     <section class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Haftalık Teheccüt Hedefi &amp; Kayıtlar</h2>
-          <p class="card-subtitle">Bu hafta <strong>${weekDone}/${weekGoal} gece</strong> • Seri: 🔥 ${summary.teheccutStreak} gece</p>
+          <h2 class="card-title">Haftalık Takip &amp; Teheccüt Serisi</h2>
+          <p class="card-subtitle">Aktif Seri: <strong>🔥 ${summary.teheccutStreak}/${seriesTarget} gece</strong> • En İyi: 🏆 ${summary.teheccutBestStreak} gece</p>
         </div>
-        <span class="badge badge-green">%${weekPct}</span>
+        <span class="badge badge-gold">%${seriesPct}</span>
       </div>
 
+      <div class="teheccut-week-strip">${weekDaysHtml}</div>
+
+      <div style="font-size:0.76rem;font-weight:750;color:var(--text-muted);margin:10px 0 6px;">Seri Hedefi Seç (Tamamlayınca Seher Beratı Açılır)</div>
       <div class="progress-bar-track" style="margin-bottom:10px;">
-        <div class="progress-bar-fill" style="width:${weekPct}%"></div>
+        <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
       </div>
 
       <div class="preset-row" style="margin-bottom:12px;">
-        ${weekGoalChips}
+        ${seriesGoalChips}
       </div>
 
       <div class="mini-grid" style="margin-bottom:12px;">
@@ -2379,8 +2439,84 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
         🕌 Hoca Eşliğinde 2 Rekât Teheccüt Kıl →
       </button>
 
-      ${recentList ? `<div class="list-stack" style="margin-top:12px;">${recentList}</div>` : '<p class="form-hint" style="text-align:center;margin:12px 0 0;">Henüz kayıt yok — bu gece 2 rekât ile ilk seher yıldızını ekleyin.</p>'}
+      ${
+        summary.teheccutStreak >= seriesTarget
+          ? `<button class="btn btn-gold btn-block" style="margin-top:8px;" data-action="open-latest-teheccut-celebration" type="button">🏅 ${seriesTarget} Gecelik Seri Beratını Görüntüle</button>`
+          : ''
+      }
+
+      ${
+        earnedBadgesHtml
+          ? `<div style="font-size:0.78rem;font-weight:750;color:var(--gold);margin:14px 0 6px;">🏅 Kazanılan Seri Nişanları</div><div class="list-stack">${earnedBadgesHtml}</div>`
+          : ''
+      }
+
+      ${recentList ? `<div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:14px 0 6px;">Son Teheccüt Kayıtları</div><div class="list-stack">${recentList}</div>` : '<p class="form-hint" style="text-align:center;margin:12px 0 0;">Henüz kayıt yok — bu gece 2 rekât ile ilk seher yıldızını ekleyin.</p>'}
     </section>
+  `;
+}
+
+export function renderTeheccutBlessingModal({ rakats, blessing, summary }) {
+  const seriesTarget = summary.teheccutSeriesTarget || 7;
+  const seriesProg = summary.teheccutSeriesProgress || 0;
+  const pct = summary.teheccutSeriesPct || 0;
+  return `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="teheccut-blessing-hero">
+        <div class="badge badge-gold" style="margin-bottom:8px;">✨ Allah Kabul Etsin! +${rakats} Rekât</div>
+        <div style="font-size:1.15rem;font-weight:800;margin-bottom:4px;">🔥 ${summary.teheccutStreak} Gecelik Teheccüt Serisi</div>
+        <div style="font-size:0.78rem;color:rgba(255,255,255,0.78);margin-bottom:10px;">${escapeHTML(summary.teheccutTier)} • Seri Hedefi: ${seriesProg}/${seriesTarget} gece</div>
+        <div class="progress-bar-track" style="height:7px;background:rgba(255,255,255,0.14);">
+          <div class="progress-bar-fill gold" style="width:${pct}%"></div>
+        </div>
+      </div>
+
+      <div class="teheccut-notif-preview" style="margin:0;">
+        <div style="font-size:0.72rem;font-weight:750;color:var(--gold);text-transform:uppercase;margin-bottom:4px;">📖 İçi Ferahlatan Müjde</div>
+        <div style="font-size:0.9rem;font-weight:700;line-height:1.5;">“${escapeHTML(blessing.text)}”</div>
+        <div style="font-size:0.75rem;color:var(--gold);font-weight:700;margin-top:5px;">— ${escapeHTML(blessing.source)}</div>
+        ${blessing.reflection ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-top:8px;padding-top:8px;border-top:1px solid var(--border);line-height:1.45;">🤍 ${escapeHTML(blessing.reflection)}</div>` : ''}
+      </div>
+
+      <div class="btn-row">
+        <button id="btn-blessing-goto-detail" class="btn btn-soft" type="button">📊 Seri Detayı</button>
+        <button id="btn-blessing-close" class="btn btn-primary" type="button">🤲 Elhamdülillah</button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTeheccutSeriesCelebrationModal({ milestone, blessing, summary, nextTarget }) {
+  return `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="teheccut-blessing-hero" style="padding:20px 16px;">
+        <div class="teheccut-series-emblem">👑</div>
+        <div class="badge badge-gold" style="margin-bottom:8px;">🎉 SERİ TAMAMLANDI!</div>
+        <div style="font-size:1.28rem;font-weight:800;line-height:1.25;">${milestone.targetDays} Gecelik Teheccüt Serisi</div>
+        <div style="font-size:0.92rem;font-weight:700;color:#FDE68A;margin-top:4px;">${escapeHTML(milestone.badgeTitle)}</div>
+        <div style="font-size:0.78rem;color:rgba(255,255,255,0.78);margin-top:8px;">
+          Kesintisiz Seri: ${milestone.streak} gece &nbsp;•&nbsp; Toplam: ${formatNumber(summary.teheccutTotalRakats)} rekât
+        </div>
+      </div>
+
+      <div class="teheccut-notif-preview" style="margin:0;">
+        <div style="font-size:0.88rem;font-weight:700;line-height:1.48;">“${escapeHTML(blessing.text)}”</div>
+        <div style="font-size:0.74rem;color:var(--gold);font-weight:700;margin-top:4px;">— ${escapeHTML(blessing.source)}</div>
+        ${blessing.reflection ? `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;line-height:1.4;">🤍 ${escapeHTML(blessing.reflection)}</div>` : ''}
+      </div>
+
+      <button id="btn-download-series-cert" class="btn btn-gold btn-block" type="button">
+        🏅 Seher Başarı Beratını İndir (PNG)
+      </button>
+      ${
+        nextTarget > milestone.targetDays
+          ? `<button id="btn-upgrade-series-target" class="btn btn-primary btn-block" type="button">🚀 Yeni Hedefe Geç (${nextTarget} Gecelik Seri)</button>`
+          : ''
+      }
+      <button id="btn-series-celebrate-close" class="btn btn-soft btn-block" type="button">
+        🤍 Elhamdülillah, Devam Et
+      </button>
+    </div>
   `;
 }
 
