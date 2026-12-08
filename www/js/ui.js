@@ -202,35 +202,11 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
 
     ${renderVakitBanner(state.settings.city)}
 
-    <section class="hero-card">
-      <div class="hero-top">
-        <div>
-          <div class="hero-badge">🔥 ${streak} Günlük Seri</div>
-          <div class="hero-metric">${formatNumber(summary.totalPrayerDebt)} <span style="font-size:0.95rem;font-weight:600;opacity:0.85;">vakit</span></div>
-          <div class="hero-sub">
-            ${
-              summary.totalPrayerDebt > 0
-                ? `Yaklaşık ${formatNumber(summary.totalPrayerDebtDays)} gün namaz borcu`
-                : 'Hiç namaz borcunuz görünmüyor'
-            }
-          </div>
-        </div>
-        ${renderProgressRing(summary.prayerProgressPct)}
-      </div>
-
-      <div class="hero-stats-row">
-        <div class="hero-stat">
-          <div class="hero-stat-val">${formatNumber(summary.totalPrayerKazaDone)}</div>
-          <div class="hero-stat-lbl">Kılınan Kaza</div>
-        </div>
-        <div class="hero-stat">
-          <div class="hero-stat-val">${formatNumber(summary.totalFastDebt)} gün</div>
-          <div class="hero-stat-lbl">Oruç Borcu</div>
-        </div>
-        <div class="hero-stat">
-          <div class="hero-stat-val">${formatNumber(state.zikir.dailyTotals[today] || 0)}</div>
-          <div class="hero-stat-lbl">Bugün Zikir</div>
-        </div>
+    <section class="quote-card">
+      <p class="quote-text">“${escapeHTML(quote.text)}”</p>
+      <div class="quote-footer">
+        <span class="quote-source">— ${escapeHTML(quote.source)}</span>
+        <button class="btn btn-subtle btn-sm" data-action="next-quote" type="button">Değiştir ↻</button>
       </div>
     </section>
 
@@ -270,11 +246,35 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
 
     ${renderYasinCard(state)}
 
-    <section class="quote-card">
-      <p class="quote-text">“${escapeHTML(quote.text)}”</p>
-      <div class="quote-footer">
-        <span class="quote-source">— ${escapeHTML(quote.source)}</span>
-        <button class="btn btn-subtle btn-sm" data-action="next-quote" type="button">Değiştir ↻</button>
+    <section class="hero-card">
+      <div class="hero-top">
+        <div>
+          <div class="hero-badge">🔥 ${streak} Günlük Seri</div>
+          <div class="hero-metric">${formatNumber(summary.totalPrayerDebt)} <span style="font-size:0.95rem;font-weight:600;opacity:0.85;">vakit</span></div>
+          <div class="hero-sub">
+            ${
+              summary.totalPrayerDebt > 0
+                ? `Yaklaşık ${formatNumber(summary.totalPrayerDebtDays)} gün namaz borcu`
+                : 'Hiç namaz borcunuz görünmüyor'
+            }
+          </div>
+        </div>
+        ${renderProgressRing(summary.prayerProgressPct)}
+      </div>
+
+      <div class="hero-stats-row">
+        <div class="hero-stat">
+          <div class="hero-stat-val">${formatNumber(summary.totalPrayerKazaDone)}</div>
+          <div class="hero-stat-lbl">Kılınan Kaza</div>
+        </div>
+        <div class="hero-stat">
+          <div class="hero-stat-val">${formatNumber(summary.totalFastDebt)} gün</div>
+          <div class="hero-stat-lbl">Oruç Borcu</div>
+        </div>
+        <div class="hero-stat">
+          <div class="hero-stat-val">${formatNumber(state.zikir.dailyTotals[today] || 0)}</div>
+          <div class="hero-stat-lbl">Bugün Zikir</div>
+        </div>
       </div>
     </section>
 
