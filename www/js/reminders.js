@@ -202,8 +202,10 @@ export function checkAndFirePrayerReminder(settings) {
   const approachingId = `${today}_${info.next.key}_pre_${lead}`;
   if (minsLeft > 0 && minsLeft <= lead && !fired[approachingId]) {
     markFired(approachingId);
-    const body = pickMsg(pack.approaching).replace('{sure}', formatDurationTR(minsLeft));
-    sendSweetNotification(`${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`, body);
+    sendSweetNotification(
+      `${pack.icon} ${info.next.label} Vakti (${info.next.timeStr})`,
+      `${formatDurationTR(minsLeft)} kaldı.`
+    );
   }
 
   // 2) Vakit girdi bildirimi (mevcut vakit son 2 dk içinde girdiyse)
@@ -213,21 +215,20 @@ export function checkAndFirePrayerReminder(settings) {
   if (currDiff >= 0 && currDiff <= 2 && !fired[enteredId]) {
     markFired(enteredId);
     const cPack = SWEET_MESSAGES[info.current.key] || SWEET_MESSAGES.ogle;
-    sendSweetNotification(`${cPack.icon} ${info.current.label} Vakti Girdi!`, pickMsg(cPack.entered));
+    sendSweetNotification(`${cPack.icon} ${info.current.label} Vakti Girdi!`, 'Haydi huzura 🤍');
   }
 }
 
 /**
- * Kullanıcının hemen görebilmesi için sıradaki vakte göre örnek tatlı bildirim üretir.
+ * Kullanıcının hemen görebilmesi için sıradaki vakte göre sade, net örnek bildirim üretir.
  */
 export function buildSampleSweetReminder(cityName) {
   const info = getNextPrayerCountdown(new Date(), cityName);
   const [hh, mm] = info.countdownStr.split(':').map(Number);
   const minsLeft = Math.max(1, hh * 60 + mm);
   const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
-  const msg = pickMsg(pack.approaching, Math.floor(Math.random() * 4)).replace('{sure}', formatDurationTR(minsLeft));
   return {
-    title: `${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`,
-    body: msg
+    title: `${pack.icon} ${info.next.label} Vakti (${info.next.timeStr})`,
+    body: `${formatDurationTR(minsLeft)} kaldı.`
   };
 }
