@@ -469,7 +469,7 @@ function detectUserCity(silent = false) {
     if (!silent) showToast('Tarayıcınız konum algılamayı desteklemiyor.');
     return;
   }
-  if (!silent) showToast('📍 İl ve ilçeniz algılanıyor...');
+  if (!silent) showToast('İl ve ilçeniz algılanıyor...');
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
       const lat = pos.coords.latitude;
@@ -507,7 +507,7 @@ function detectUserCity(silent = false) {
       });
       const label = districtName ? `${cityName} / ${districtName}` : cityName;
       if (!silent || districtName || cityName !== 'İstanbul') {
-        showToast(`📍 Konum algılandı: ${label}`);
+        showToast(`Konum algılandı: ${label}`);
       }
     },
     () => {

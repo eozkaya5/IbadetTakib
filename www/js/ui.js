@@ -78,7 +78,7 @@ function renderVakitBanner(settings) {
           <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Namaz Vakti Bildirimleri" type="button">
             ${remindersEnabled && notifGranted ? '🔔 Açık' : (remindersEnabled ? '🔔 Aç' : '🔕 Kapalı')}
           </button>
-          <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.locationLabel)} ▾</button>
+          <button class="vakit-city-btn" data-action="open-city-picker" type="button">${escapeHTML(info.locationLabel)} ▾</button>
         </div>
       </div>
       <div class="vakit-strip">
