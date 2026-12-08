@@ -234,7 +234,7 @@ setInterval(() => {
   }
   const cdEl = document.getElementById('live-countdown');
   if (!cdEl) return;
-  const info = getNextPrayerCountdown(now, store.state.settings.city);
+  const info = getNextPrayerCountdown(now, store.state.settings.city, store.state.settings.district, store.state.settings.customCoords);
   cdEl.textContent = info.countdownStr;
   const lblEl = document.getElementById('live-next-label');
   if (lblEl) {
@@ -463,42 +463,73 @@ window.addEventListener('appinstalled', () => {
   render();
 });
 
-// Otomatik Şehir Algılama (GPS -> En Yakın İl)
+// Otomatik İl & İlçe Algılama (GPS + Ters Coğrafi Kodlama + Çevrimdışı 81 İl Yedeği)
 function detectUserCity(silent = false) {
   if (!('geolocation' in navigator)) {
     if (!silent) showToast('Tarayıcınız konum algılamayı desteklemiyor.');
     return;
   }
-  if (!silent) showToast('📍 Konumunuz algılanıyor...');
+  if (!silent) showToast('📍 İl ve ilçeniz algılanıyor...');
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      const city = findNearestCity(pos.coords.latitude, pos.coords.longitude);
-      if (city) {
-        store.updateSettings({ city: city.name, cityAutoDetected: true });
-        if (!silent || city.name !== 'İstanbul') {
-          showToast(`📍 Şehir otomatik algılandı: ${city.name}`);
+    async (pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const fallbackCity = findNearestCity(lat, lng);
+      let cityName = fallbackCity.name;
+      let districtName = '';
+
+      try {
+        const res = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=tr`
+        );
+        if (res.ok) {
+          const geo = await res.json();
+          const rawProv = (geo.principalSubdivision || '').replace(/\s*İli$/i, '').trim();
+          const rawDist = (geo.locality || geo.city || '').trim();
+          if (rawProv) {
+            // 81 il listesiyle eşleştir, yoksa ham il adını kullan
+            const matched = findNearestCity(lat, lng);
+            cityName = matched?.name || rawProv;
+          }
+          if (rawDist && rawDist.toLowerCase() !== cityName.toLowerCase()) {
+            districtName = rawDist;
+          }
         }
+      } catch {
+        // Çevrimdışıysa en yakın il koordinatını kullan
+      }
+
+      store.updateSettings({
+        city: cityName,
+        district: districtName,
+        customCoords: { lat, lng },
+        cityAutoDetected: true
+      });
+      const label = districtName ? `${cityName} / ${districtName}` : cityName;
+      if (!silent || districtName || cityName !== 'İstanbul') {
+        showToast(`📍 Konum algılandı: ${label}`);
       }
     },
     () => {
-      if (!silent) showToast('Konum izni verilmedi; şehri listeden manuel seçebilirsiniz.');
+      if (!silent) showToast('Konum izni verilmedi; il ve ilçeyi manuel seçebilirsiniz.');
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }
   );
 }
 
-// Şehir Seçici Modalı
+// Şehir & İlçe Seçici Modalı
 function openCityPicker() {
-  openModal('Şehir Seçimi', renderCityPickerModal(store.state.settings.city), () => {
+  openModal('Konum Seçimi', renderCityPickerModal(store.state.settings.city, store.state.settings.district), () => {
     document.getElementById('btn-detect-city-modal').addEventListener('click', () => {
       closeModal();
       detectUserCity(false);
     });
     document.getElementById('btn-save-city').addEventListener('click', () => {
       const city = document.getElementById('modal-city-select').value;
-      store.updateSettings({ city, cityAutoDetected: true });
+      const district = (document.getElementById('modal-district-input').value || '').trim();
+      store.updateSettings({ city, district, customCoords: null, cityAutoDetected: true });
       closeModal();
-      showToast(`Namaz vakitleri ${city} için güncellendi.`);
+      showToast(`Namaz vakitleri ${district ? `${city} / ${district}` : city} için güncellendi.`);
     });
   });
 }

@@ -58,6 +58,8 @@ function createDefaultState() {
       includeVitir: true,
       dailyKazaGoal: 6,
       city: 'İstanbul',
+      district: '',
+      customCoords: null,
       theme: 'system', // 'system' | 'light' | 'dark'
       haptics: true,
       guideGender: 'erkek',

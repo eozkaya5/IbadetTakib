@@ -177,19 +177,21 @@ export function findNearestCity(lat, lng) {
  * Belirtilen tarih ve şehir için 6 namaz vaktini (İmsak, Güneş, Öğle, İkindi, Akşam, Yatsı) hesaplar.
  * Diyanet açıları: Fecr 18°, Yatsı 17°, İkindi standart (1x gölge), Türkiye UTC+3.
  */
-export function calculatePrayerTimes(date, cityName = 'İstanbul') {
+export function calculatePrayerTimes(date, cityName = 'İstanbul', customCoords = null) {
   const city = getCityByName(cityName);
+  const lat = customCoords?.lat ?? city.lat;
+  const lng = customCoords?.lng ?? city.lng;
   const tz = 3; // Türkiye sabit UTC+3
-  const jd = julianDate(date.getFullYear(), date.getMonth() + 1, date.getDate()) - city.lng / (15 * 24);
+  const jd = julianDate(date.getFullYear(), date.getMonth() + 1, date.getDate()) - lng / (15 * 24);
 
-  const imsakRaw = sunAngleTime(18, jd + 5 / 24, city.lat, 'ccw');
-  const gunesRaw = sunAngleTime(0.833, jd + 6 / 24, city.lat, 'ccw');
+  const imsakRaw = sunAngleTime(18, jd + 5 / 24, lat, 'ccw');
+  const gunesRaw = sunAngleTime(0.833, jd + 6 / 24, lat, 'ccw');
   const ogleRaw = midDay(jd + 12 / 24);
-  const ikindiRaw = asrTime(1, jd + 13 / 24, city.lat);
-  const aksamRaw = sunAngleTime(0.833, jd + 18 / 24, city.lat, 'cw');
-  const yatsiRaw = sunAngleTime(17, jd + 18 / 24, city.lat, 'cw');
+  const ikindiRaw = asrTime(1, jd + 13 / 24, lat);
+  const aksamRaw = sunAngleTime(0.833, jd + 18 / 24, lat, 'cw');
+  const yatsiRaw = sunAngleTime(17, jd + 18 / 24, lat, 'cw');
 
-  const shift = tz - city.lng / 15;
+  const shift = tz - lng / 15;
   // Diyanet temkin (ihtiyat) dakikalari: Öğle +5dk, Akşam +7dk, Güneş -7dk
   const times = [
     { key: 'imsak', label: 'İmsak', icon: '🌅', floatHour: fixHour(imsakRaw + shift) },
@@ -210,8 +212,8 @@ export function calculatePrayerTimes(date, cityName = 'İstanbul') {
 /**
  * Şu anki vakti, sıradaki vakti ve kalan süreyi (ss:dd:sn) döndürür.
  */
-export function getNextPrayerCountdown(now, cityName = 'İstanbul') {
-  const todayTimes = calculatePrayerTimes(now, cityName);
+export function getNextPrayerCountdown(now, cityName = 'İstanbul', districtName = '', customCoords = null) {
+  const todayTimes = calculatePrayerTimes(now, cityName, customCoords);
   const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 
   let current = todayTimes[todayTimes.length - 1];
@@ -231,7 +233,7 @@ export function getNextPrayerCountdown(now, cityName = 'İstanbul') {
   if (!next) {
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowTimes = calculatePrayerTimes(tomorrow, cityName);
+    const tomorrowTimes = calculatePrayerTimes(tomorrow, cityName, customCoords);
     next = tomorrowTimes[0];
     current = todayTimes[todayTimes.length - 1];
     diffSec = 86400 - nowSec + Math.round(next.floatHour * 3600);
@@ -240,9 +242,16 @@ export function getNextPrayerCountdown(now, cityName = 'İstanbul') {
   const hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
   const mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
   const ss = String(diffSec % 60).padStart(2, '0');
+  const baseCity = getCityByName(cityName).name;
+  const cleanDist = (districtName || '').trim();
+  const displayLocation = cleanDist && cleanDist.toLowerCase() !== baseCity.toLowerCase()
+    ? `${baseCity} / ${cleanDist}`
+    : baseCity;
 
   return {
-    city: getCityByName(cityName).name,
+    city: baseCity,
+    district: cleanDist,
+    locationLabel: displayLocation,
     times: todayTimes,
     current,
     next,

@@ -51,8 +51,9 @@ function renderProgressRing(percent) {
   `;
 }
 
-function renderVakitBanner(cityName, remindersEnabled = true) {
-  const info = getNextPrayerCountdown(new Date(), cityName);
+function renderVakitBanner(settings) {
+  const info = getNextPrayerCountdown(new Date(), settings.city, settings.district, settings.customCoords);
+  const remindersEnabled = settings.remindersEnabled;
   const notifGranted = 'Notification' in window && Notification.permission === 'granted';
   const strip = info.times
     .map((t) => {
@@ -73,11 +74,11 @@ function renderVakitBanner(cityName, remindersEnabled = true) {
           <div id="live-next-label" class="vakit-next-label">${info.next.label} vaktine kalan</div>
           <div id="live-countdown" class="vakit-countdown">${info.countdownStr}</div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
           <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Namaz Vakti Bildirimleri" type="button">
             ${remindersEnabled && notifGranted ? '🔔 Açık' : (remindersEnabled ? '🔔 Aç' : '🔕 Kapalı')}
           </button>
-          <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.city)} ▾</button>
+          <button class="vakit-city-btn" data-action="open-city-picker" type="button">📍 ${escapeHTML(info.locationLabel)} ▾</button>
         </div>
       </div>
       <div class="vakit-strip">
@@ -207,7 +208,7 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         : ''
     }
 
-    ${renderVakitBanner(state.settings.city, state.settings.remindersEnabled)}
+    ${renderVakitBanner(state.settings)}
 
     ${(() => {
       if (!state.settings.remindersEnabled) return '';
@@ -562,7 +563,7 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
   }
 
   if (namazSubTab === 'vakitler') {
-    const info = getNextPrayerCountdown(new Date(), state.settings.city);
+    const info = getNextPrayerCountdown(new Date(), state.settings.city, state.settings.district, state.settings.customCoords);
     const rows = info.times
       .map((t) => {
         const isCurrent = t.key === info.current.key;
@@ -584,14 +585,14 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
 
     return `
       ${subTabs}
-      ${renderVakitBanner(state.settings.city)}
+      ${renderVakitBanner(state.settings)}
       <section class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">${escapeHTML(info.city)} Namaz Vakitleri</h2>
+            <h2 class="card-title">${escapeHTML(info.locationLabel)} Namaz Vakitleri</h2>
             <p class="card-subtitle">Çevrimdışı Diyanet standart açıları (UTC+3)</p>
           </div>
-          <button class="btn btn-subtle btn-sm" data-action="open-city-picker" type="button">Şehir Değiştir</button>
+          <button class="btn btn-subtle btn-sm" data-action="open-city-picker" type="button">Konum Değiştir</button>
         </div>
         <div class="list-stack">
           ${rows}
@@ -1732,21 +1733,27 @@ export function renderFirebaseSetupModal(existingCfg) {
   `;
 }
 
-export function renderCityPickerModal(currentCity) {
+export function renderCityPickerModal(currentCity, currentDistrict = '') {
   const options = TURKEY_CITIES.map(
     (c) => `<option value="${escapeHTML(c.name)}" ${c.name === currentCity ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
   ).join('');
   return `
     <button id="btn-detect-city-modal" class="btn btn-soft btn-block" style="margin-bottom:10px;" type="button">
-      🎯 Konumumu Otomatik Algıla
+      🎯 İl &amp; İlçemi Otomatik Algıla
     </button>
-    <div class="form-group">
-      <label class="form-label" for="modal-city-select">veya Manuel Şehir Seçin (81 İl)</label>
-      <select id="modal-city-select" class="form-select">
-        ${options}
-      </select>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label class="form-label" for="modal-city-select">İl (81 İl)</label>
+        <select id="modal-city-select" class="form-select">
+          ${options}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="modal-district-input">İlçe (Opsiyonel)</label>
+        <input id="modal-district-input" class="form-input" type="text" maxlength="40" value="${escapeHTML(currentDistrict)}" placeholder="Örn: Kadıköy, Çankaya..." />
+      </div>
     </div>
-    <button id="btn-save-city" class="btn btn-primary btn-block" type="button">Şehri Kaydet</button>
+    <button id="btn-save-city" class="btn btn-primary btn-block" type="button">Konumu Kaydet</button>
   `;
 }
 
