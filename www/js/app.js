@@ -693,6 +693,11 @@ mainEl.addEventListener('click', (e) => {
       showToast('Allah kabul etsin! Namaz kılındı olarak işaretlendi ✓', true);
       break;
 
+    case 'open-holy-days':
+      appState.moreSubTab = 'holy';
+      setTab('more');
+      break;
+
     case 'open-hoca-guide':
       appState.namazSubTab = 'guide';
       setTab('namaz');

@@ -227,6 +227,27 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
       </section>`;
     })()}
 
+    ${(() => {
+      const nextHoly = getUpcomingHolyDays(new Date())[0];
+      if (!nextHoly) return '';
+      const iso = formatDateISO(nextHoly.gregorianDate);
+      const badgeTxt = nextHoly.daysLeft === 0 ? 'Bugün!' : `${nextHoly.daysLeft} gün kaldı`;
+      return `
+      <section class="card" style="padding:13px 15px;">
+        <div class="card-header" style="margin-bottom:0;">
+          <div style="min-width:0;">
+            <div style="font-size:0.72rem;font-weight:700;color:var(--gold);text-transform:uppercase;letter-spacing:0.03em;">Yaklaşan Mübarek Gün</div>
+            <div style="font-size:0.96rem;font-weight:800;margin-top:2px;">🕌 ${escapeHTML(nextHoly.name)}</div>
+            <div class="card-subtitle">${formatDateTR(iso)} • ${escapeHTML(nextHoly.hijriStr)}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0;">
+            <span class="badge badge-gold">${badgeTxt}</span>
+            <button class="btn btn-subtle btn-sm" data-action="open-holy-days" type="button">Tümü →</button>
+          </div>
+        </div>
+      </section>`;
+    })()}
+
     <section class="quote-card">
       <p class="quote-text">“${escapeHTML(quote.text)}”</p>
       <div class="quote-footer">

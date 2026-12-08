@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ibadet-takip-v1.9.8';
+const CACHE_NAME = 'ibadet-takip-v1.9.9';
 const ASSETS = [
   './',
   './index.html',
