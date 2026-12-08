@@ -8,8 +8,8 @@ const FIRED_KEY = 'ibadet_takip_fired_notifs_v1';
 const SWEET_MESSAGES = {
   imsak: {
     approaching: [
-      'Sabahın bereketi kapıda! {dk} dk sonra Sabah vakti giriyor. Güne Rabbinin huzurunda başlamaya ne dersin? ✨',
-      'Yeni bir gün, tertemiz bir sayfa... Sabah vaktine {dk} dk kaldı, abdestle güne nurlu başla 🌅'
+      'Sabahın bereketi kapıda! {sure} sonra Sabah vakti giriyor. Güne Rabbinin huzurunda başlamaya ne dersin? ✨',
+      'Yeni bir gün, tertemiz bir sayfa... Sabah vaktine {sure} kaldı, abdestle güne nurlu başla 🌅'
     ],
     entered: [
       'Günaydın güzel kalp! Sabah namazı vakti girdi. İki rekat huzur, tüm gününe nur olsun 🤍',
@@ -20,7 +20,7 @@ const SWEET_MESSAGES = {
   },
   gunes: {
     approaching: [
-      'Güneş doğmasına {dk} dk kaldı! Sabah namazını henüz kılmadıysan şimdi tam vakti, kaçırma 🌅'
+      'Güneş doğmasına {sure} kaldı! Sabah namazını henüz kılmadıysan şimdi tam vakti, kaçırma 🌅'
     ],
     entered: [
       'Güneş doğdu! Hayırlı, bereketli ve huzurlu bir gün dileriz ☀️'
@@ -30,8 +30,8 @@ const SWEET_MESSAGES = {
   },
   ogle: {
     approaching: [
-      'Günün koşturmasına küçük bir huzur molası! Öğle vaktine {dk} dk kaldı. Seccaden seni bekliyor 🌿',
-      'Biraz soluklanmaya ne dersin? {dk} dk sonra Öğle vakti giriyor, kalbine ferahlık dolsun ☀️'
+      'Günün koşturmasına küçük bir huzur molası! Öğle vaktine {sure} kaldı. Seccaden seni bekliyor 🌿',
+      'Biraz soluklanmaya ne dersin? Öğle vaktine {sure} kaldı, kalbine ferahlık dolsun ☀️'
     ],
     entered: [
       'Öğle vakti girdi! İşlere 5 dakikalık tatlı bir ara verip kalbini ferahlatmaya ne dersin? 🕌',
@@ -42,8 +42,8 @@ const SWEET_MESSAGES = {
   },
   ikindi: {
     approaching: [
-      'İkindi serinliği yaklaşıyor ({dk} dk kaldı). Günün yorgunluğunu secdede bırakmaya hazırlan 💛',
-      'Günün en bereketli anlarından biri yaklaşıyor! İkindi vaktine {dk} dk kaldı 🌤️'
+      'İkindi serinliği yaklaşıyor ({sure} kaldı). Günün yorgunluğunu secdede bırakmaya hazırlan 💛',
+      'Günün en bereketli anlarından biri yaklaşıyor! İkindi vaktine {sure} kaldı 🌤️'
     ],
     entered: [
       'İkindi vakti girdi! Meleklerin şahit olduğu bu güzel vakti kaçırma, birkaç dakika huzura ayır ✨',
@@ -54,8 +54,8 @@ const SWEET_MESSAGES = {
   },
   aksam: {
     approaching: [
-      'Akşam vakti yaklaşıyor ({dk} dk kaldı). Güneş batarken kalbini şükürle aydınlatmaya hazır mısın? 🌇',
-      'Gün batımının huzuru geliyor... Akşam namazına {dk} dk kaldı, haydi abdeste 🌙'
+      'Akşam vakti yaklaşıyor ({sure} kaldı). Güneş batarken kalbini şükürle aydınlatmaya hazır mısın? 🌇',
+      'Gün batımının huzuru geliyor... Akşam namazına {sure} kaldı, haydi abdeste 🌙'
     ],
     entered: [
       'Akşam vakti girdi! Vakti dar ama bereketi bol bu güzel namaz için haydi seccadeye 🤍',
@@ -66,8 +66,8 @@ const SWEET_MESSAGES = {
   },
   yatsi: {
     approaching: [
-      'Gecenin en huzurlu buluşmasına {dk} dk kaldı! Yatsı namazıyla günü en güzel şekilde uğurla ✨',
-      'Günü huzurla kapatmaya hazır mısın? Yatsı vaktine {dk} dk kaldı 🌙'
+      'Gecenin en huzurlu buluşmasına {sure} kaldı! Yatsı namazıyla günü en güzel şekilde uğurla ✨',
+      'Günü huzurla kapatmaya hazır mısın? Yatsı vaktine {sure} kaldı 🌙'
     ],
     entered: [
       'Yatsı vakti girdi! Başını yastığa gönül rahatlığıyla koymak için haydi seccadeye 🕌',
@@ -77,6 +77,15 @@ const SWEET_MESSAGES = {
     icon: '🌙'
   }
 };
+
+export function formatDurationTR(totalMinutes) {
+  const mins = Math.max(1, Math.round(totalMinutes || 0));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h} saat ${m} dk`;
+  if (h > 0) return `${h} saat`;
+  return `${m} dk`;
+}
 
 function pickMsg(arr, seed = 0) {
   if (!arr || arr.length === 0) return '';
@@ -118,7 +127,7 @@ export function getActiveSweetReminder(cityName, leadMinutes = 20) {
 
   const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
   const template = minsLeft <= 1 ? pickMsg(pack.entered) : pickMsg(pack.approaching);
-  const message = template.replace('{dk}', String(Math.max(1, minsLeft)));
+  const message = template.replace('{sure}', formatDurationTR(minsLeft));
 
   return {
     vakitKey: info.next.key,
@@ -193,7 +202,7 @@ export function checkAndFirePrayerReminder(settings) {
   const approachingId = `${today}_${info.next.key}_pre_${lead}`;
   if (minsLeft > 0 && minsLeft <= lead && !fired[approachingId]) {
     markFired(approachingId);
-    const body = pickMsg(pack.approaching).replace('{dk}', String(minsLeft));
+    const body = pickMsg(pack.approaching).replace('{sure}', formatDurationTR(minsLeft));
     sendSweetNotification(`${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`, body);
   }
 
@@ -216,7 +225,7 @@ export function buildSampleSweetReminder(cityName) {
   const [hh, mm] = info.countdownStr.split(':').map(Number);
   const minsLeft = Math.max(1, hh * 60 + mm);
   const pack = SWEET_MESSAGES[info.next.key] || SWEET_MESSAGES.ogle;
-  const msg = pickMsg(pack.approaching, Math.floor(Math.random() * 4)).replace('{dk}', String(minsLeft));
+  const msg = pickMsg(pack.approaching, Math.floor(Math.random() * 4)).replace('{sure}', formatDurationTR(minsLeft));
   return {
     title: `${pack.icon} ${info.next.label} Vakti Yaklaşıyor (${info.next.timeStr})`,
     body: msg
