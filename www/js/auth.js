@@ -1,4 +1,4 @@
-// Kimlik Doğrulama (E-posta/Şifre) ve Bulut/Yerel Senkronizasyon
+// Profesyonel Kimlik Doğrulama (Google ile Giriş + E-posta/Şifre) ve Bulut/Yerel Senkronizasyon
 
 import { getFirebaseConfig } from './firebase-config.js';
 
@@ -45,9 +45,18 @@ function friendlyAuthError(err) {
       return 'Çok fazla deneme yapıldı. Lütfen birkaç dakika bekleyip tekrar deneyin.';
     case 'auth/network-request-failed':
       return 'İnternet bağlantısı kurulamadı.';
+    case 'auth/unauthorized-domain':
+      return `Bu alan adı (${window.location.hostname}) Firebase Yetkili Alan Adları (Authorized domains) listesinde ekli değil.`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google giriş penceresi tamamlanmadan kapatıldı.';
+    case 'auth/popup-blocked':
+      return 'Tarayıcı açılır pencereyi engelledi. Lütfen tekrar deneyin veya e-posta ile giriş yapın.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Bu e-posta adresi daha önce farklı bir yöntemle (e-posta/şifre) kaydedilmiş.';
     case 'auth/configuration-not-found':
     case 'auth/operation-not-allowed':
-      return 'Bulut girişi henüz aktif değil; yerel hesap kullanılıyor.';
+      return 'Firebase Authentication panelinde Google veya E-posta giriş yöntemi henüz aktif edilmemiş.';
     default:
       return err?.message || 'Giriş işlemi tamamlanamadı.';
   }
@@ -55,10 +64,11 @@ function friendlyAuthError(err) {
 
 class AuthService {
   constructor() {
-    this.user = null; // { uid, name, email, photoURL, provider: 'password' | 'local', isCloud: boolean }
+    this.user = null; // { uid, name, email, photoURL, provider: 'google' | 'password' | 'local', isCloud: boolean }
     this.isCloudReady = false;
     this.lastSyncedAt = null;
     this.syncStatus = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
+    this.cloudErrorCode = null;
     this.listeners = new Set();
 
     this._fbAuth = null;
@@ -85,6 +95,7 @@ class AuthService {
 
   async _doInit() {
     const cfg = getFirebaseConfig();
+
     if (cfg) {
       try {
         const [appMod, authMod, fsMod] = await Promise.all([
@@ -99,6 +110,13 @@ class AuthService {
         this._fbMod = { authMod, fsMod };
         this.isCloudReady = true;
 
+        // Mobil yönlendirme (redirect) dönüşü varsa yakala
+        try {
+          await authMod.getRedirectResult(this._fbAuth);
+        } catch (redirErr) {
+          console.warn('Google yönlendirme dönüş hatası:', redirErr);
+        }
+
         authMod.onAuthStateChanged(this._fbAuth, async (fbUser) => {
           if (fbUser) {
             this.user = {
@@ -106,7 +124,7 @@ class AuthService {
               name: fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Kullanıcı'),
               email: fbUser.email || '',
               photoURL: fbUser.photoURL || '',
-              provider: 'password',
+              provider: fbUser.providerData?.[0]?.providerId === 'google.com' ? 'google' : 'password',
               isCloud: true
             };
             this._notify();
@@ -183,6 +201,33 @@ class AuthService {
     return sessionUser;
   }
 
+  // --- GOOGLE İLE GİRİŞ ---
+  async signInWithGoogle() {
+    if (this._initPromise) await this._initPromise;
+    if (!this.isCloudReady || !this._fbAuth || !this._fbMod) {
+      const err = new Error('FIREBASE_NOT_CONFIGURED');
+      err.code = 'FIREBASE_NOT_CONFIGURED';
+      throw err;
+    }
+    const { authMod } = this._fbMod;
+    const provider = new authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    try {
+      const cred = await authMod.signInWithPopup(this._fbAuth, provider);
+      return cred.user;
+    } catch (e) {
+      const code = e?.code || '';
+      if (code === 'auth/popup-blocked') {
+        await authMod.signInWithRedirect(this._fbAuth, provider);
+        return null;
+      }
+      const wrapped = new Error(friendlyAuthError(e));
+      wrapped.code = code;
+      throw wrapped;
+    }
+  }
+
   // --- E-POSTA & ŞİFRE İLE HESAP OLUŞTUR ---
   async registerWithEmail({ name, email, password }) {
     if (this._initPromise) await this._initPromise;
@@ -210,7 +255,6 @@ class AuthService {
         return this.user;
       } catch (err) {
         const code = err?.code || '';
-        // Firebase Console'da E-posta/Şifre henüz açılmamışsa veya internet yoksa yerel hesaba geç
         if (
           code === 'auth/configuration-not-found' ||
           code === 'auth/operation-not-allowed' ||
@@ -248,12 +292,10 @@ class AuthService {
         return this.user;
       } catch (err) {
         const code = err?.code || '';
-        // Yerel hesap daha önce oluşturulmuşsa kontrol et
         const localAcc = loadLocalAccounts()[cleanEmail];
         if (localAcc) {
           const passHash = await hashPassword(password);
           if (localAcc.passHash === passHash) {
-            // Bulut sağlayıcısı açıksa sessizce buluta taşımayı dene
             if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
               try {
                 const { authMod } = this._fbMod;
@@ -272,7 +314,7 @@ class AuthService {
                 this._notify();
                 return this.user;
               } catch {
-                // Taşıma yapılamazsa yerel oturumla giriş yap
+                // Taşıma yapılamazsa yerel oturumla devam et
               }
             }
             return this._loginLocal({ email: cleanEmail, password });
@@ -318,6 +360,7 @@ class AuthService {
     localStorage.removeItem(LOCAL_SESSION_KEY);
     this.user = null;
     this.syncStatus = 'idle';
+    this.cloudErrorCode = null;
     this._notify();
   }
 
@@ -334,6 +377,7 @@ class AuthService {
     if (!this.user?.isCloud || !this._fbDb || !this._fbMod) return false;
     try {
       this.syncStatus = 'syncing';
+      this.cloudErrorCode = null;
       this._notify();
       const { fsMod } = this._fbMod;
       const ref = fsMod.doc(this._fbDb, 'users', this.user.uid);
@@ -351,8 +395,9 @@ class AuthService {
       this._notify();
       return true;
     } catch (e) {
-      console.error('Bulut kaydı başarısız:', e);
+      console.warn('Bulut kaydı uyarısı:', e?.code || e?.message);
       this.syncStatus = 'error';
+      this.cloudErrorCode = e?.code || 'unknown';
       this._notify();
       return false;
     }
@@ -362,6 +407,7 @@ class AuthService {
     if (!this.user?.isCloud || !this._fbDb || !this._fbMod) return false;
     try {
       this.syncStatus = 'syncing';
+      this.cloudErrorCode = null;
       this._notify();
       const { fsMod } = this._fbMod;
       const ref = fsMod.doc(this._fbDb, 'users', this.user.uid);
@@ -374,8 +420,9 @@ class AuthService {
       this._notify();
       return true;
     } catch (e) {
-      console.error('Buluttan veri okunamadı:', e);
+      console.warn('Buluttan veri okuma uyarısı:', e?.code || e?.message);
       this.syncStatus = 'error';
+      this.cloudErrorCode = e?.code || 'unknown';
       this._notify();
       return false;
     }

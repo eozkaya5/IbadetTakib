@@ -338,6 +338,7 @@ function openAuthModal(initialMode = 'login') {
     const nameGroup = document.getElementById('auth-name-group');
     const forgotWrap = document.getElementById('auth-forgot-wrap');
     const submitBtn = document.getElementById('btn-auth-submit');
+    const googleBtn = document.getElementById('btn-google-signin');
     const emailInput = document.getElementById('auth-email');
     const passInput = document.getElementById('auth-password');
     const togglePassBtn = document.getElementById('btn-toggle-pass');
@@ -363,6 +364,28 @@ function openAuthModal(initialMode = 'login') {
         const show = passInput.type === 'password';
         passInput.type = show ? 'text' : 'password';
         togglePassBtn.textContent = show ? 'Gizle' : 'Göster';
+      });
+    }
+
+    if (googleBtn) {
+      googleBtn.addEventListener('click', async () => {
+        errBox.classList.add('hidden');
+        googleBtn.disabled = true;
+        try {
+          const fbUser = await auth.signInWithGoogle();
+          if (fbUser) {
+            closeModal();
+            showToast('Google hesabınızla giriş yapıldı ✓');
+          }
+        } catch (err) {
+          if (err?.code === 'FIREBASE_NOT_CONFIGURED') {
+            openFirebaseSetup();
+          } else {
+            showErr(err?.message || 'Google ile giriş başarısız oldu.');
+          }
+        } finally {
+          googleBtn.disabled = false;
+        }
       });
     }
 
