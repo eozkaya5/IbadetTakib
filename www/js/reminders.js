@@ -236,18 +236,39 @@ export function buildSampleSweetReminder(cityName, districtName = '', customCoor
 }
 
 /**
- * Android Kilit Ekranı Sabit Vakit Çubuğu (sessiz canlı bildirim widget'ı).
+ * Android / Masaüstü Kilit Ekranı Sabit Vakit Çubuğu (kullanıcının stüdyo widget düzeniyle senkron canlı bildirim).
  */
-export async function updateLockScreenPrayerBar(settings, summary) {
+export async function updateLockScreenPrayerBar(settings, summary, state = null) {
   if (!settings?.lockScreenBar) return false;
   if (!('Notification' in window) || Notification.permission !== 'granted') return false;
 
-  const info = getNextPrayerCountdown(new Date(), settings.city, settings.district, settings.customCoords);
+  const now = new Date();
+  const info = getNextPrayerCountdown(now, settings.city, settings.district, settings.customCoords);
   const [hh, mm] = info.countdownStr.split(':').map(Number);
   const minsLeft = Math.max(1, hh * 60 + mm);
-  const doneStr = summary ? ` • Bugün ${summary.todayDoneCount}/${summary.activeCount}` : '';
-  const title = `${info.locationLabel} • ${info.next.label} ${info.next.timeStr}`;
-  const body = `${formatDurationTR(minsLeft)} kaldı${doneStr}`;
+  const slots = settings.widgetConfig?.slots || ['next_prayer', 'ring_prayer', 'ring_kaza'];
+
+  const title = `${info.locationLabel} • ${info.next.label} ${info.next.timeStr} (${formatDurationTR(minsLeft)})`;
+
+  const parts = [];
+  for (const sid of slots) {
+    if (sid === 'tahajjud') {
+      const tInfo = getTahajjudInfo(now, settings.city, settings.district, settings.customCoords, settings.teheccutWakeMode || 'last_third');
+      parts.push(`Seher ${tInfo.targetWakeStr}`);
+    } else if (sid === 'ring_prayer' && summary) {
+      parts.push(`${summary.todayDoneCount}/${summary.activeCount} Vakit`);
+    } else if (sid === 'ring_kaza' && summary) {
+      parts.push(`%${summary.prayerProgressPct} Kaza`);
+    } else if (sid === 'ring_teheccut' && summary) {
+      parts.push(`${summary.teheccutThisWeek || 0}/${summary.teheccutWeeklyGoal || 2} Seher`);
+    } else if (sid === 'ring_zikir' && state) {
+      const tz = state.zikir?.dailyTotals?.[getTodayStr()] || 0;
+      parts.push(`${tz} Zikir`);
+    } else if (sid === 'fast_hatim' && summary) {
+      parts.push(`${summary.totalFastDebt || 0} gün oruç`);
+    }
+  }
+  const body = parts.length > 0 ? parts.join(' • ') : `${formatDurationTR(minsLeft)} kaldı`;
 
   const options = {
     body,

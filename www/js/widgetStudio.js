@@ -470,3 +470,60 @@ export async function generateLockScreenWallpaper({
     canvas.toBlob((blob) => resolve(blob), 'image/png');
   });
 }
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/**
+ * Capacitor yerel köprüsü varsa doğrudan Android Kilit Ekranına duvar kağıdını uygular.
+ * @returns {Promise<{ applied: boolean, native: boolean, reason?: string }>}
+ */
+export async function applyLockWallpaperNative(blob) {
+  const plugin = window.Capacitor?.Plugins?.IbadetWallpaper;
+  if (!plugin || typeof plugin.setLockScreenWallpaper !== 'function') {
+    return { applied: false, native: false, reason: 'browser_mode' };
+  }
+  try {
+    const base64 = await blobToBase64(blob);
+    const res = await plugin.setLockScreenWallpaper({ base64 });
+    return { applied: Boolean(res?.applied), native: true };
+  } catch (err) {
+    return { applied: false, native: true, reason: err?.message || 'native_error' };
+  }
+}
+
+export function canShareWallpaperFile(blob, filename = 'ibadet-takip-kilit-ekrani.png') {
+  try {
+    if (!navigator.share || !navigator.canShare || typeof File === 'undefined') return false;
+    const f = new File([blob], filename, { type: 'image/png' });
+    return navigator.canShare({ files: [f] });
+  } catch {
+    return false;
+  }
+}
+
+export async function shareLockWallpaperFile(blob, filename = 'ibadet-takip-kilit-ekrani.png') {
+  const file = new File([blob], filename, { type: 'image/png' });
+  await navigator.share({
+    title: 'İbadet Takip Kilit Ekranı',
+    text: 'Kilit ekranı duvar kağıdı olarak ayarla',
+    files: [file]
+  });
+}

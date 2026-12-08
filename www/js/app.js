@@ -36,7 +36,12 @@ import {
   DEFAULT_WIDGET_CONFIG,
   WIDGET_CATALOG,
   mergeWidgetConfig,
-  generateLockScreenWallpaper
+  buildWidgetSnapshot,
+  generateLockScreenWallpaper,
+  triggerBlobDownload,
+  applyLockWallpaperNative,
+  canShareWallpaperFile,
+  shareLockWallpaperFile
 } from './widgetStudio.js';
 import { getHijriDate } from './islamic.js';
 import {
@@ -45,6 +50,8 @@ import {
   renderOruc,
   renderZikir,
   renderMore,
+  renderLiveLockScreenOverlay,
+  renderApplyLockScreenModal,
   renderTeheccutNightstand,
   renderAuthModal,
   renderProfileModal,
@@ -82,6 +89,7 @@ const appState = {
     studioTab: 'widgets',
     selectedSlot: null,
     generating: false,
+    liveLockScreenActive: false,
     _suppressClick: false
   },
   teheccut: {
@@ -140,6 +148,11 @@ const nightstandEl = document.createElement('div');
 nightstandEl.id = 'nightstand-overlay';
 nightstandEl.className = 'hidden';
 document.body.appendChild(nightstandEl);
+
+const liveLockEl = document.createElement('div');
+liveLockEl.id = 'live-lock-overlay';
+liveLockEl.className = 'hidden';
+document.body.appendChild(liveLockEl);
 
 // Tema Uygulama
 function applyTheme(theme) {
@@ -268,19 +281,28 @@ function render() {
     nightstandEl.classList.add('hidden');
     nightstandEl.innerHTML = '';
   }
+
+  if (appState.widget.liveLockScreenActive) {
+    liveLockEl.innerHTML = renderLiveLockScreenOverlay(state, summary, appState.widget);
+    liveLockEl.classList.remove('hidden');
+  } else {
+    liveLockEl.classList.add('hidden');
+    liveLockEl.innerHTML = '';
+  }
 }
 
-// Canlı Geri Sayım (1 saniyede bir sayaçları, hatırlatmaları ve Teheccüt başucu modunu günceller)
+// Canlı Geri Sayım (1 saniyede bir sayaçları, hatırlatmaları, Stüdyoyu ve Canlı Kilit Ekranını günceller)
 let lastReminderCheckMin = -1;
 setInterval(() => {
   const now = new Date();
   const s = store.state.settings;
-  if (now.getMinutes() !== lastReminderCheckMin) {
+  const minuteChanged = now.getMinutes() !== lastReminderCheckMin;
+  if (minuteChanged) {
     lastReminderCheckMin = now.getMinutes();
     checkAndFirePrayerReminder(s);
     checkAndFireTeheccutReminder(s, store.getSummary());
     if (s.lockScreenBar) {
-      updateLockScreenPrayerBar(s, store.getSummary());
+      updateLockScreenPrayerBar(s, store.getSummary(), store.state);
     }
   }
   const cdEl = document.getElementById('live-countdown');
@@ -290,6 +312,28 @@ setInterval(() => {
     const lblEl = document.getElementById('live-next-label');
     if (lblEl) {
       lblEl.textContent = `${info.next.label} vaktine kalan`;
+    }
+  }
+
+  const studioClk = document.getElementById('lock-studio-clock');
+  const liveClk = document.getElementById('live-lock-clock');
+  if (studioClk || liveClk) {
+    const snap = buildWidgetSnapshot({ state: store.state, settings: s, summary: store.getSummary(), now });
+    if (studioClk) {
+      studioClk.textContent = snap.clockStr;
+      const studioInline = document.getElementById('lock-studio-inline');
+      if (studioInline) studioInline.textContent = snap.inlineText;
+      if (minuteChanged && appState.tab === 'more' && appState.moreSubTab === 'widgets' && !widgetDrag) {
+        render();
+      }
+    }
+    if (liveClk && appState.widget.liveLockScreenActive) {
+      liveClk.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      const liveInline = document.getElementById('live-lock-inline');
+      if (liveInline) liveInline.textContent = snap.inlineText;
+      if (minuteChanged) {
+        liveLockEl.innerHTML = renderLiveLockScreenOverlay(store.state, store.getSummary(), appState.widget);
+      }
     }
   }
 
@@ -1186,6 +1230,98 @@ mainEl.addEventListener('click', (e) => {
       render();
       break;
 
+    case 'start-live-lockscreen':
+      appState.widget.liveLockScreenActive = true;
+      teheccutAlarm.acquireWakeLock();
+      triggerHaptic(haptics, 14);
+      render();
+      showToast('✨ Canlı Dinamik Bekleme Ekranı açıldı');
+      break;
+
+    case 'apply-lock-screen': {
+      if (appState.widget.generating) break;
+      appState.widget.generating = true;
+      render();
+      const filename = `ibadet-takip-kilit-ekrani-${getTodayStr()}.png`;
+      generateLockScreenWallpaper({
+        state: store.state,
+        settings: store.state.settings,
+        summary: store.getSummary(),
+        config: store.state.settings.widgetConfig,
+        customImageUrl: appState.widget.customImageUrl
+      })
+        .then(async (blob) => {
+          if (!blob) throw new Error('Görsel oluşturulamadı.');
+          const nativeRes = await applyLockWallpaperNative(blob);
+          if (nativeRes.applied) {
+            triggerHaptic(haptics, 24);
+            showToast('📱 Kilit ekranı duvar kağıdınız doğrudan uygulandı! ✓');
+            if (store.state.settings.lockScreenBar) {
+              updateLockScreenPrayerBar(store.state.settings, store.getSummary(), store.state);
+            }
+            return;
+          }
+
+          const previewUrl = URL.createObjectURL(blob);
+          const isNativeBridge = Boolean(window.Capacitor?.Plugins?.IbadetWallpaper);
+          const canShare = canShareWallpaperFile(blob, filename);
+          const isLockBarOn = Boolean(store.state.settings.lockScreenBar);
+
+          openModal(
+            'Kilit Ekranına Uygula',
+            renderApplyLockScreenModal({ previewUrl, isNativeBridge, canShare, isLockBarOn }),
+            () => {
+              document.getElementById('btn-apply-share-wallpaper')?.addEventListener('click', async () => {
+                try {
+                  await shareLockWallpaperFile(blob, filename);
+                  showToast('📤 Paylaşım açıldı — "Duvar Kağıdı Yap" seçeneğini kullanın.');
+                } catch {
+                  triggerBlobDownload(blob, filename);
+                  showToast('⬇️ Görsel indirildi; Galeriden kilit ekranına atayabilirsiniz.');
+                }
+              });
+
+              document.getElementById('btn-apply-live-mode')?.addEventListener('click', () => {
+                closeModal();
+                URL.revokeObjectURL(previewUrl);
+                appState.widget.liveLockScreenActive = true;
+                teheccutAlarm.acquireWakeLock();
+                render();
+                showToast('✨ Canlı Dinamik Kilit Ekranı aktif!');
+              });
+
+              document.getElementById('btn-apply-lockbar')?.addEventListener('click', () => {
+                requestReminderPermission().then(async (perm) => {
+                  if (perm === 'granted') {
+                    store.updateSettings({ lockScreenBar: true });
+                    await updateLockScreenPrayerBar(store.state.settings, store.getSummary(), store.state);
+                    const btn = document.getElementById('btn-apply-lockbar');
+                    if (btn) btn.textContent = '🔄 Kilit Ekranı Sabit Vakit Çubuğu Aktif ✓';
+                    showToast('📌 Dinamik Kilit Ekranı Vakit Çubuğu güncellendi!');
+                  } else {
+                    showToast('Kilit ekranı çubuğu için tarayıcı bildirim izni gerekir.');
+                  }
+                });
+              });
+
+              document.getElementById('btn-apply-download-png')?.addEventListener('click', () => {
+                triggerBlobDownload(blob, filename);
+                triggerHaptic(haptics, 18);
+                showToast('⬇️ 1170×2532 PNG indirildi!');
+              });
+            }
+          );
+        })
+        .catch((err) => {
+          showToast(err?.message || 'Tasarım hazırlanamadı.');
+        })
+        .finally(() => {
+          appState.widget.generating = false;
+          render();
+        });
+      break;
+    }
+
     case 'download-lock-wallpaper': {
       if (appState.widget.generating) break;
       appState.widget.generating = true;
@@ -1199,14 +1335,7 @@ mainEl.addEventListener('click', (e) => {
       })
         .then((blob) => {
           if (!blob) throw new Error('Görsel oluşturulamadı.');
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `ibadet-takip-kilit-ekrani-${getTodayStr()}.png`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          triggerBlobDownload(blob, `ibadet-takip-kilit-ekrani-${getTodayStr()}.png`);
           triggerHaptic(haptics, 20);
           showToast('📱 Özel tasarım 1170×2532 PNG indirildi!');
         })
@@ -1818,6 +1947,15 @@ nightstandEl.addEventListener('click', (e) => {
   }
 });
 
+// Tam Ekran Canlı Kilit Ekranı Çıkış Olayı
+liveLockEl.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-action="exit-live-lockscreen"]');
+  if (!target) return;
+  appState.widget.liveLockScreenActive = false;
+  teheccutAlarm.releaseWakeLock();
+  render();
+});
+
 // Stüdyo Kaydırıcılarını Anlık Önizleme ile Güncelle
 mainEl.addEventListener('input', (e) => {
   const el = e.target;
@@ -2072,9 +2210,12 @@ importInput.addEventListener('change', async (e) => {
   }
 });
 
-// Store güncellendiğinde yeniden çiz ve bulut aktifse otomatik kaydet
+// Store güncellendiğinde yeniden çiz, kilit çubuğunu senkronize et ve bulut aktifse kaydet
 store.subscribe((nextState) => {
   render();
+  if (nextState.settings.lockScreenBar) {
+    updateLockScreenPrayerBar(nextState.settings, store.getSummary(), nextState);
+  }
   auth.scheduleCloudSave(nextState);
 });
 

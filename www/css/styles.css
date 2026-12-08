@@ -2718,3 +2718,37 @@ html, body {
   font-variant-numeric: tabular-nums;
   margin: 8px 0;
 }
+
+/* Tam Ekran Canlı Dinamik Kilit Ekranı Modu (StandBy / AOD) */
+.live-lockscreen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 18px 24px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.live-lockscreen-inner {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.live-lockscreen-clock {
+  font-size: 4.4rem;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}

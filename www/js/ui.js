@@ -1731,7 +1731,7 @@ function renderSmallRingSVG(ratio, color, centerText, subLabel) {
   `;
 }
 
-export function renderWidgetStudio(state, summary, widgetState) {
+function buildLockStyleContext(state, summary, widgetState) {
   const w = widgetState || { customImageUrl: null, studioTab: 'widgets', selectedSlot: null, generating: false };
   const s = state.settings;
   const cfg = mergeWidgetConfig({
@@ -1739,15 +1739,16 @@ export function renderWidgetStudio(state, summary, widgetState) {
     ...(w.themeId ? { themeId: w.themeId } : {})
   });
   const snap = buildWidgetSnapshot({ state, settings: s, summary, config: cfg });
-  const studioTab = w.studioTab || 'widgets';
   const theme = WALLPAPER_THEMES.find((t) => t.id === cfg.themeId) || WALLPAPER_THEMES[0];
   const clkStyle = CLOCK_STYLES.find((c) => c.id === cfg.clockStyle) || CLOCK_STYLES[0];
   const glassFill = `rgba(14, 28, 44, ${cfg.glassOpacity.toFixed(2)})`;
-
   const bgStyle = w.customImageUrl
     ? `background: linear-gradient(180deg, rgba(7,17,30,0.54) 0%, rgba(7,17,30,0.22) 72%), url('${escapeHTML(w.customImageUrl)}') center ${cfg.bgPosY}% / cover no-repeat;`
     : `background: linear-gradient(160deg, ${theme.c1}, ${theme.c2}, ${theme.c3});`;
+  return { w, s, cfg, snap, theme, clkStyle, glassFill, bgStyle };
+}
 
+function buildLockDockMarkup({ snap, cfg, glassFill, interactive = true, selectedSlot = null }) {
   const colTemplate = cfg.slots
     .map((id) => (WIDGET_CATALOG.find((item) => item.id === id)?.size === 'wide' ? '2.15fr' : '1fr'))
     .join(' ');
@@ -1755,7 +1756,7 @@ export function renderWidgetStudio(state, summary, widgetState) {
   const slotHtmlList = cfg.slots
     .map((slotId, idx) => {
       const data = snap.getWidgetRenderData(slotId);
-      const isSelected = w.selectedSlot === idx;
+      const isSelected = interactive && selectedSlot === idx;
       const cls = [
         'lock-widget-box',
         idx === 0 ? 'primary' : '',
@@ -1774,9 +1775,13 @@ export function renderWidgetStudio(state, summary, widgetState) {
             <div class="lock-widget-sub">${escapeHTML(data.sub)}</div>
           `;
 
+      const attrs = interactive
+        ? `data-widget-slot="${idx}" data-widget-id="${escapeHTML(slotId)}" data-action="select-widget-slot" data-slot="${idx}"`
+        : 'style="cursor:default;"';
+
       return `
-        <div class="${cls}" style="background:${glassFill};" data-widget-slot="${idx}" data-widget-id="${escapeHTML(slotId)}" data-action="select-widget-slot" data-slot="${idx}">
-          <span class="lock-slot-badge">⋮⋮</span>
+        <div class="${cls}" style="background:${glassFill};${interactive ? '' : 'cursor:default;'}" ${interactive ? attrs : ''}>
+          ${interactive ? '<span class="lock-slot-badge">⋮⋮</span>' : ''}
           ${inner}
         </div>
       `;
@@ -1801,7 +1806,7 @@ export function renderWidgetStudio(state, summary, widgetState) {
     footer_bar: 'Hicri & Borç'
   };
 
-  const blocksHtml = cfg.blocksOrder
+  return cfg.blocksOrder
     .map((blockId) => {
       if (blockId === 'vakit_strip' && !cfg.showVakitStrip) return '';
       if (blockId === 'footer_bar' && !cfg.showFooter) return '';
@@ -1815,6 +1820,10 @@ export function renderWidgetStudio(state, summary, widgetState) {
         body = `<div class="lock-footer-pill" style="background:rgba(14,28,44,${(cfg.glassOpacity * 0.78).toFixed(2)});">${escapeHTML(snap.footerText)}</div>`;
       }
 
+      if (!interactive) {
+        return `<div class="lock-block-wrap">${body}</div>`;
+      }
+
       return `
         <div class="lock-block-wrap" data-block-wrap="${blockId}">
           <div class="lock-block-bar">
@@ -1826,6 +1835,18 @@ export function renderWidgetStudio(state, summary, widgetState) {
       `;
     })
     .join('');
+}
+
+export function renderWidgetStudio(state, summary, widgetState) {
+  const { w, s, cfg, snap, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
+  const studioTab = w.studioTab || 'widgets';
+  const blocksHtml = buildLockDockMarkup({
+    snap,
+    cfg,
+    glassFill,
+    interactive: true,
+    selectedSlot: w.selectedSlot
+  });
 
   const usedSet = new Set(cfg.slots);
   const paletteHtml = WIDGET_CATALOG.map((item) => {
@@ -1990,8 +2011,8 @@ export function renderWidgetStudio(state, summary, widgetState) {
             </div>
 
             <div class="lock-clock-area">
-              <div class="lock-inline-mock">${escapeHTML(snap.inlineText)}</div>
-              <div class="lock-clock-mock" style="font-weight:${clkStyle.weight};color:${clkStyle.color};">${snap.clockStr}</div>
+              <div id="lock-studio-inline" class="lock-inline-mock">${escapeHTML(snap.inlineText)}</div>
+              <div id="lock-studio-clock" class="lock-clock-mock" style="font-weight:${clkStyle.weight};color:${clkStyle.color};">${snap.clockStr}</div>
             </div>
           </div>
 
@@ -2015,9 +2036,17 @@ export function renderWidgetStudio(state, summary, widgetState) {
 
       ${tabPanelHtml}
 
-      <button class="btn btn-primary" style="width:100%;margin-top:14px;" data-action="download-lock-wallpaper" type="button" ${w.generating ? 'disabled' : ''}>
-        ${w.generating ? '⏳ 1170×2532 Hazırlanıyor...' : '⬇️ Özel Tasarımı İndir (1170×2532 PNG)'}
+      <button class="btn btn-gold btn-block" style="margin-top:14px;" data-action="apply-lock-screen" type="button" ${w.generating ? 'disabled' : ''}>
+        ${w.generating ? '⏳ Tasarım Hazırlanıyor...' : '📱 Kilit Ekranına Uygula'}
       </button>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn btn-primary btn-sm" data-action="download-lock-wallpaper" type="button" ${w.generating ? 'disabled' : ''}>
+          ⬇️ PNG İndir (1170×2532)
+        </button>
+        <button class="btn btn-soft btn-sm" data-action="start-live-lockscreen" type="button">
+          ✨ Canlı Bekleme Ekranı
+        </button>
+      </div>
     </section>
 
     <section class="card">
@@ -2060,6 +2089,86 @@ export function renderWidgetStudio(state, summary, widgetState) {
         </div>
       </div>
     </section>
+  `;
+}
+
+export function renderLiveLockScreenOverlay(state, summary, widgetState) {
+  const { cfg, snap, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
+  const now = new Date();
+  const fullClockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+  const blocksHtml = buildLockDockMarkup({ snap, cfg, glassFill, interactive: false });
+
+  return `
+    <div class="live-lockscreen-overlay" style="${bgStyle}">
+      <div class="live-lockscreen-inner">
+        <div>
+          <div class="lock-status-bar" style="font-size:0.74rem;">
+            <span>İbadet Takip • Canlı Kilit Ekranı</span>
+            <span>${escapeHTML(snap.info.locationLabel)}</span>
+          </div>
+
+          <div style="text-align:center;margin-top:22px;">
+            <div id="live-lock-inline" class="lock-inline-mock" style="font-size:0.86rem;">${escapeHTML(snap.inlineText)}</div>
+            <div id="live-lock-clock" class="live-lockscreen-clock" style="font-weight:${clkStyle.weight};color:${clkStyle.color};">${fullClockStr}</div>
+          </div>
+        </div>
+
+        <div class="lock-dock-area" style="justify-content:center;gap:10px;transform:translateY(${Math.round(cfg.dockOffsetY * 0.45)}px);">
+          ${blocksHtml}
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <button class="btn btn-soft btn-sm" style="background:rgba(14,28,44,0.68);color:#fff;border-color:rgba(255,255,255,0.28);backdrop-filter:blur(8px);" data-action="exit-live-lockscreen" type="button">
+            🔓 Canlı Ekrandan Çık
+          </button>
+          <span class="lock-home-bar"></span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderApplyLockScreenModal({ previewUrl, isNativeBridge, canShare, isLockBarOn }) {
+  return `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;justify-content:center;">
+        <img src="${escapeHTML(previewUrl)}" alt="Kilit Ekranı Önizlemesi"
+          style="width:155px;height:335px;object-fit:cover;border-radius:22px;border:2px solid rgba(240,195,94,0.45);box-shadow:var(--shadow-lg);" />
+      </div>
+
+      ${
+        isNativeBridge
+          ? `<button id="btn-apply-native-lock" class="btn btn-gold btn-block" type="button">📱 Android Kilit Ekranına Direkt Uygula</button>`
+          : ''
+      }
+
+      ${
+        canShare
+          ? `<button id="btn-apply-share-wallpaper" class="btn btn-gold btn-block" type="button">📤 Duvar Kağıdı Yap / Paylaş</button>`
+          : ''
+      }
+
+      <button id="btn-apply-live-mode" class="btn btn-primary btn-block" type="button">
+        ✨ Canlı Dinamik Bekleme Ekranını Aç
+      </button>
+
+      <button id="btn-apply-lockbar" class="btn btn-soft btn-block" type="button">
+        ${isLockBarOn ? '🔄 Kilit Ekranı Sabit Vakit Çubuğunu Güncelle ✓' : '📌 Kilit Ekranı Sabit Vakit Çubuğunu Aç'}
+      </button>
+
+      <button id="btn-apply-download-png" class="btn btn-subtle btn-block" type="button">
+        ⬇️ 1170×2532 PNG Olarak Kaydet
+      </button>
+
+      <div style="background:var(--bg-subtle);border-radius:12px;padding:10px 12px;font-size:0.75rem;color:var(--text-muted);line-height:1.45;">
+        <strong>Nasıl Çalışır?</strong>
+        <ul style="margin:6px 0 0;padding-left:16px;">
+          <li><strong>Sabit Vakit Çubuğu:</strong> Stüdyoda seçtiğiniz araçları kilit ekranı bildirim panelinde her dakika canlı günceller.</li>
+          <li><strong>Sistem Duvar Kağıdı:</strong> Tarayıcı güvenlik izni gereği telefon duvar kağıdını gizlice değiştiremez; ${canShare ? 'yukarıdaki <em>Paylaş</em> butonundan doğrudan duvar kağıdı seçebilir veya ' : ''}PNG dosyasını indirip <strong>Ayarlar → Duvar Kağıdı</strong> üzerinden uygulayabilirsiniz.</li>
+          <li><strong>iPhone Otomasyonu:</strong> iOS <em>Kestirmeler → Otomasyon</em> ile seçtiğiniz görseli her sabah/gece otomatik duvar kağıdı yapabilirsiniz.</li>
+        </ul>
+      </div>
+    </div>
   `;
 }
 
