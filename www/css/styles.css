@@ -2258,39 +2258,132 @@ html, body {
   color: #a7f3d0;
 }
 
-/* --- KİLİT EKRANI ARAÇ TAKIMI & DUVAR KAĞIDI STÜDYOSU --- */
+/* --- KİLİT EKRANI ARAÇ TAKIMI & SÜRÜKLE-BIRAK DUVAR KAĞIDI STÜDYOSU --- */
 
-.lock-preview-frame {
-  border-radius: 26px;
-  padding: 18px 14px 20px;
+.lock-studio-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.lock-phone-shell {
+  width: 100%;
+  max-width: 346px;
+  aspect-ratio: 9 / 19.5;
+  border-radius: 36px;
+  padding: 12px 12px 16px;
   color: #ffffff;
   position: relative;
   overflow: hidden;
-  border: 2px solid rgba(240, 195, 94, 0.35);
-  box-shadow: var(--shadow-lg);
-  text-align: center;
+  border: 3px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(240, 195, 94, 0.25);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
 }
 
-.lock-clock-mock {
-  font-size: 2.85rem;
-  font-weight: 300;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-  margin: 4px 0 14px;
-  color: rgba(255, 255, 255, 0.94);
+.lock-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+  padding: 0 6px;
+  z-index: 2;
+}
+
+.lock-dynamic-island {
+  width: 78px;
+  height: 19px;
+  border-radius: 99px;
+  background: rgba(5, 8, 15, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lock-clock-area {
+  text-align: center;
+  margin-top: 8px;
+  z-index: 2;
 }
 
 .lock-inline-mock {
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 650;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.88);
+  min-height: 16px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+.lock-clock-mock {
+  font-size: 3.45rem;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  margin: 2px 0 8px;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  transition: color 0.16s ease, font-weight 0.16s ease;
+}
+
+.lock-dock-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 2;
+  transition: transform 0.12s ease-out;
+}
+
+.lock-block-wrap {
+  position: relative;
+  border-radius: 16px;
+  transition: transform 0.14s ease, outline-color 0.14s ease, opacity 0.14s ease;
+}
+
+.lock-block-wrap.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.lock-block-wrap.drop-target {
+  outline: 2px dashed #f5ce73;
+  outline-offset: 2px;
+}
+
+.lock-block-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.7);
+  padding: 0 4px 3px;
+}
+
+.lock-drag-handle {
+  cursor: grab;
+  touch-action: none;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
+}
+
+.lock-drag-handle:active {
+  cursor: grabbing;
+  background: rgba(240, 195, 94, 0.32);
 }
 
 .lock-widgets-row {
   display: grid;
-  grid-template-columns: 2.1fr 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 7px;
   text-align: left;
 }
 
@@ -2298,65 +2391,208 @@ html, body {
   background: rgba(14, 28, 44, 0.72);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 16px;
-  padding: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  border-radius: 15px;
+  padding: 8px 9px;
+  min-height: 76px;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  position: relative;
+  cursor: grab;
+  touch-action: none;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+.lock-widget-box:active {
+  cursor: grabbing;
 }
 
 .lock-widget-box.primary {
   border-color: rgba(240, 195, 94, 0.45);
 }
 
+.lock-widget-box.selected-slot {
+  border-color: #f5ce73;
+  box-shadow: 0 0 0 2px rgba(245, 206, 115, 0.35);
+}
+
+.lock-widget-box.dragging {
+  opacity: 0.38;
+  transform: scale(0.95);
+}
+
+.lock-widget-box.drop-target {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.25) !important;
+  transform: scale(1.03);
+}
+
+.lock-slot-badge {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 0.56rem;
+  color: rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
 .lock-widget-loc {
-  font-size: 0.64rem;
+  font-size: 0.58rem;
   font-weight: 750;
   color: #f5ce73;
   text-transform: uppercase;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  padding-right: 12px;
 }
 
 .lock-widget-main {
-  font-size: 0.98rem;
+  font-size: 0.86rem;
   font-weight: 800;
   color: #ffffff;
   margin-top: 2px;
+  line-height: 1.15;
+}
+
+.lock-widget-main.small {
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .lock-widget-sub {
-  font-size: 0.68rem;
+  font-size: 0.6rem;
   color: rgba(255, 255, 255, 0.78);
   margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lock-widget-ring {
   align-items: center;
   text-align: center;
-  padding: 8px 4px;
+  padding: 6px 3px;
 }
 
 .lock-vakit-strip {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
+  gap: 3px;
   background: rgba(14, 28, 44, 0.68);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 14px;
-  padding: 8px 6px;
+  border-radius: 13px;
+  padding: 7px 4px;
 }
 
 .lock-vakit-cell {
   text-align: center;
-  border-radius: 9px;
-  padding: 4px 2px;
+  border-radius: 8px;
+  padding: 3px 1px;
 }
 
 .lock-vakit-cell.active {
   background: rgba(240, 195, 94, 0.22);
+}
+
+.lock-footer-pill {
+  background: rgba(14, 28, 44, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 5px 8px;
+  font-size: 0.58rem;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.84);
+  text-align: center;
+}
+
+.lock-bottom-shortcuts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 14px 0;
+  z-index: 2;
+}
+
+.lock-hw-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(14, 28, 44, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+}
+
+.lock-home-bar {
+  width: 96px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+/* Sürüklenebilir Araç Kataloğu Çekmecesi */
+.widget-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.widget-palette-item {
+  border: 1.5px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 10px;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.widget-palette-item:active {
+  cursor: grabbing;
+  transform: scale(0.97);
+}
+
+.widget-palette-item.in-use {
+  border-color: rgba(240, 195, 94, 0.65);
+  background: var(--gold-soft);
+}
+
+.widget-palette-icon {
+  font-size: 1.15rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.widget-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  opacity: 0.92;
+  transform: scale(1.05) rotate(-1.5deg);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45);
+  border-radius: 14px;
+}
+
+.lock-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.lock-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--gold);
 }
 
 /* --- TEHECCÜT & SEHER ASİSTANI VE BAŞUCU UYANDIRMA MODU --- */

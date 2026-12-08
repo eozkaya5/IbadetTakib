@@ -32,7 +32,12 @@ import {
   clearLockScreenPrayerBar
 } from './reminders.js';
 import { buildTeheccutNotification, downloadTeheccutICS, teheccutAlarm } from './teheccut.js';
-import { generateLockScreenWallpaper } from './widgetStudio.js';
+import {
+  DEFAULT_WIDGET_CONFIG,
+  WIDGET_CATALOG,
+  mergeWidgetConfig,
+  generateLockScreenWallpaper
+} from './widgetStudio.js';
 import { getHijriDate } from './islamic.js';
 import {
   renderDashboard,
@@ -73,10 +78,11 @@ const appState = {
   hatimFilter: 'all', // 'all' | 'remaining' | 'done'
   moreSubTab: 'stats', // 'stats' | 'holy' | 'widgets' | 'settings'
   widget: {
-    themeId: 'navy',
     customImageUrl: null,
-    showAllTimes: true,
-    generating: false
+    studioTab: 'widgets',
+    selectedSlot: null,
+    generating: false,
+    _suppressClick: false
   },
   teheccut: {
     quoteOffset: 0,
@@ -1108,11 +1114,65 @@ mainEl.addEventListener('click', (e) => {
       setTab('more');
       break;
 
-    case 'set-widget-theme':
-      appState.widget.themeId = target.dataset.themeId || 'navy';
-      appState.widget.customImageUrl = null;
-      triggerHaptic(haptics, 8);
+    case 'set-widget-studio-tab':
+      appState.widget.studioTab = target.dataset.tab || 'widgets';
       render();
+      break;
+
+    case 'select-widget-slot': {
+      if (appState.widget._suppressClick) break;
+      const slotIdx = Number(target.dataset.slot);
+      appState.widget.selectedSlot = appState.widget.selectedSlot === slotIdx ? null : slotIdx;
+      triggerHaptic(haptics, 6);
+      render();
+      break;
+    }
+
+    case 'apply-palette-widget': {
+      if (appState.widget._suppressClick) break;
+      const widgetId = target.dataset.widgetId;
+      if (!widgetId) break;
+      const cfg = mergeWidgetConfig(store.state.settings.widgetConfig);
+      const nextSlots = [...cfg.slots];
+      let targetSlot = appState.widget.selectedSlot;
+      if (targetSlot === null || targetSlot === undefined) {
+        const meta = WIDGET_CATALOG.find((x) => x.id === widgetId);
+        targetSlot = meta?.size === 'wide' ? 0 : 1;
+      }
+      nextSlots[targetSlot] = widgetId;
+      appState.widget.selectedSlot = null;
+      store.updateWidgetConfig({ slots: nextSlots });
+      triggerHaptic(haptics, 12);
+      showToast(`${targetSlot + 1}. kutu güncellendi ✓`);
+      break;
+    }
+
+    case 'set-widget-theme':
+      appState.widget.customImageUrl = null;
+      store.updateWidgetConfig({ themeId: target.dataset.themeId || 'navy' });
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'set-widget-clock':
+      store.updateWidgetConfig({ clockStyle: target.dataset.clockId || 'thin' });
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'set-widget-inline':
+      store.updateWidgetConfig({ inlineMode: target.dataset.inlineId || 'prayer' });
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'reset-widget-config':
+      appState.widget.customImageUrl = null;
+      appState.widget.selectedSlot = null;
+      store.updateWidgetConfig({
+        ...DEFAULT_WIDGET_CONFIG,
+        slots: [...DEFAULT_WIDGET_CONFIG.slots],
+        blocksOrder: [...DEFAULT_WIDGET_CONFIG.blocksOrder]
+      });
+      triggerHaptic(haptics, 14);
+      showToast('Kilit ekranı düzeni varsayılana sıfırlandı ✓');
       break;
 
     case 'upload-widget-bg':
@@ -1131,11 +1191,11 @@ mainEl.addEventListener('click', (e) => {
       appState.widget.generating = true;
       render();
       generateLockScreenWallpaper({
+        state: store.state,
         settings: store.state.settings,
         summary: store.getSummary(),
-        themeId: appState.widget.themeId,
-        customImageUrl: appState.widget.customImageUrl,
-        showAllTimes: appState.widget.showAllTimes !== false
+        config: store.state.settings.widgetConfig,
+        customImageUrl: appState.widget.customImageUrl
       })
         .then((blob) => {
           if (!blob) throw new Error('Görsel oluşturulamadı.');
@@ -1148,7 +1208,7 @@ mainEl.addEventListener('click', (e) => {
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 4000);
           triggerHaptic(haptics, 20);
-          showToast('📱 1170×2532 Kilit ekranı duvar kağıdı indirildi!');
+          showToast('📱 Özel tasarım 1170×2532 PNG indirildi!');
         })
         .catch((err) => {
           showToast(err?.message || 'Duvar kağıdı oluşturulamadı.');
@@ -1758,6 +1818,153 @@ nightstandEl.addEventListener('click', (e) => {
   }
 });
 
+// Stüdyo Kaydırıcılarını Anlık Önizleme ile Güncelle
+mainEl.addEventListener('input', (e) => {
+  const el = e.target;
+  const rangeKey = el.dataset?.widgetRange;
+  if (!rangeKey) return;
+  const val = Number(el.value);
+  if (rangeKey === 'dockOffsetY') {
+    const dock = document.getElementById('lock-dock-area');
+    if (dock) dock.style.transform = `translateY(${Math.round(val * 0.45)}px)`;
+  } else if (rangeKey === 'bgPosY') {
+    const shell = document.getElementById('lock-phone-shell');
+    if (shell) shell.style.backgroundPosition = `center ${val}%`;
+  } else if (rangeKey === 'glassOpacity') {
+    const alpha = Math.max(0.35, Math.min(0.92, val / 100)).toFixed(2);
+    mainEl.querySelectorAll('#lock-phone-shell .lock-widget-box, #lock-phone-shell .lock-vakit-strip').forEach((node) => {
+      node.style.background = `rgba(14, 28, 44, ${alpha})`;
+    });
+  }
+});
+
+// Kilit Ekranı Stüdyosu Sürükle-Bırak (Pointer Events: Dokunmatik & Fare Uyumlu)
+let widgetDrag = null;
+
+function clearDragVisuals() {
+  if (widgetDrag?.ghostEl) widgetDrag.ghostEl.remove();
+  mainEl.querySelectorAll('.dragging, .drop-target').forEach((n) => n.classList.remove('dragging', 'drop-target'));
+}
+
+mainEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
+  const handleEl = e.target.closest('[data-block-handle]');
+  const slotEl = !handleEl ? e.target.closest('[data-widget-slot]') : null;
+  const paletteEl = !handleEl && !slotEl ? e.target.closest('[data-palette-widget]') : null;
+  const sourceEl = handleEl ? handleEl.closest('[data-block-wrap]') : (slotEl || paletteEl);
+  if (!sourceEl) return;
+
+  const rect = sourceEl.getBoundingClientRect();
+  widgetDrag = {
+    mode: handleEl ? 'block' : (slotEl ? 'slot' : 'palette'),
+    fromSlot: slotEl ? Number(slotEl.dataset.widgetSlot) : null,
+    widgetId: paletteEl ? paletteEl.dataset.paletteWidget : null,
+    fromBlock: handleEl ? handleEl.dataset.blockHandle : null,
+    sourceEl,
+    startX: e.clientX,
+    startY: e.clientY,
+    offsetX: e.clientX - rect.left,
+    offsetY: e.clientY - rect.top,
+    width: rect.width,
+    started: false,
+    ghostEl: null
+  };
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!widgetDrag) return;
+  const dx = e.clientX - widgetDrag.startX;
+  const dy = e.clientY - widgetDrag.startY;
+  if (!widgetDrag.started) {
+    if (Math.hypot(dx, dy) < 8) return;
+    widgetDrag.started = true;
+    widgetDrag.sourceEl.classList.add('dragging');
+    const ghost = widgetDrag.sourceEl.cloneNode(true);
+    ghost.classList.remove('dragging', 'selected-slot');
+    ghost.classList.add('widget-drag-ghost');
+    ghost.style.width = `${widgetDrag.width}px`;
+    ghost.style.left = `${e.clientX - widgetDrag.offsetX}px`;
+    ghost.style.top = `${e.clientY - widgetDrag.offsetY}px`;
+    document.body.appendChild(ghost);
+    widgetDrag.ghostEl = ghost;
+  }
+
+  widgetDrag.ghostEl.style.left = `${e.clientX - widgetDrag.offsetX}px`;
+  widgetDrag.ghostEl.style.top = `${e.clientY - widgetDrag.offsetY}px`;
+
+  mainEl.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
+  const els = document.elementsFromPoint(e.clientX, e.clientY);
+  if (widgetDrag.mode === 'block') {
+    const overBlock = els.map((x) => x.closest?.('[data-block-wrap]')).find(Boolean);
+    if (overBlock && overBlock.dataset.blockWrap !== widgetDrag.fromBlock) {
+      overBlock.classList.add('drop-target');
+    }
+  } else {
+    const overSlot = els.map((x) => x.closest?.('[data-widget-slot]')).find(Boolean);
+    if (overSlot && (widgetDrag.mode === 'palette' || Number(overSlot.dataset.widgetSlot) !== widgetDrag.fromSlot)) {
+      overSlot.classList.add('drop-target');
+    }
+  }
+});
+
+function finishWidgetDrag(e) {
+  if (!widgetDrag) return;
+  const d = widgetDrag;
+  widgetDrag = null;
+  clearDragVisuals();
+  if (!d.started) return;
+
+  appState.widget._suppressClick = true;
+  setTimeout(() => {
+    appState.widget._suppressClick = false;
+  }, 90);
+
+  const els = document.elementsFromPoint(e.clientX, e.clientY);
+  const cfg = mergeWidgetConfig(store.state.settings.widgetConfig);
+
+  if (d.mode === 'block') {
+    const overBlock = els.map((x) => x.closest?.('[data-block-wrap]')).find(Boolean);
+    const toBlock = overBlock?.dataset.blockWrap;
+    if (toBlock && toBlock !== d.fromBlock) {
+      const nextOrder = [...cfg.blocksOrder];
+      const fromIdx = nextOrder.indexOf(d.fromBlock);
+      const toIdx = nextOrder.indexOf(toBlock);
+      if (fromIdx !== -1 && toIdx !== -1) {
+        [nextOrder[fromIdx], nextOrder[toIdx]] = [nextOrder[toIdx], nextOrder[fromIdx]];
+        store.updateWidgetConfig({ blocksOrder: nextOrder });
+        triggerHaptic(store.state.settings.haptics, 14);
+        showToast('Blok sırası değiştirildi ✓');
+      }
+    }
+    return;
+  }
+
+  const overSlot = els.map((x) => x.closest?.('[data-widget-slot]')).find(Boolean);
+  if (!overSlot) return;
+  const toSlot = Number(overSlot.dataset.widgetSlot);
+  const nextSlots = [...cfg.slots];
+
+  if (d.mode === 'slot' && d.fromSlot !== toSlot) {
+    [nextSlots[d.fromSlot], nextSlots[toSlot]] = [nextSlots[toSlot], nextSlots[d.fromSlot]];
+    appState.widget.selectedSlot = null;
+    store.updateWidgetConfig({ slots: nextSlots });
+    triggerHaptic(store.state.settings.haptics, 14);
+    showToast('Araçların yeri değiştirildi ✓');
+  } else if (d.mode === 'palette' && d.widgetId) {
+    nextSlots[toSlot] = d.widgetId;
+    appState.widget.selectedSlot = null;
+    store.updateWidgetConfig({ slots: nextSlots });
+    triggerHaptic(store.state.settings.haptics, 14);
+    showToast('Araç sürüklenip yerleştirildi ✓');
+  }
+}
+
+window.addEventListener('pointerup', finishWidgetDrag);
+window.addEventListener('pointercancel', () => {
+  widgetDrag = null;
+  clearDragVisuals();
+});
+
 // Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
@@ -1776,9 +1983,15 @@ mainEl.addEventListener('change', (e) => {
     render();
     return;
   }
-  if (el.dataset?.widgetOpt === 'showAllTimes') {
-    appState.widget.showAllTimes = el.checked;
-    render();
+  if (el.dataset?.widgetRange) {
+    const key = el.dataset.widgetRange;
+    const raw = Number(el.value);
+    const val = key === 'glassOpacity' ? Math.max(0.35, Math.min(0.92, raw / 100)) : raw;
+    store.updateWidgetConfig({ [key]: val });
+    return;
+  }
+  if (el.dataset?.widgetCfg) {
+    store.updateWidgetConfig({ [el.dataset.widgetCfg]: el.checked });
     return;
   }
   const setting = el.dataset?.setting;

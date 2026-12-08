@@ -30,7 +30,14 @@ import {
   getTahajjudInspiration,
   buildTeheccutNotification
 } from './teheccut.js';
-import { WALLPAPER_THEMES } from './widgetStudio.js';
+import {
+  WALLPAPER_THEMES,
+  CLOCK_STYLES,
+  INLINE_MODES,
+  WIDGET_CATALOG,
+  mergeWidgetConfig,
+  buildWidgetSnapshot
+} from './widgetStudio.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
@@ -1706,55 +1713,140 @@ export function renderSettings(state, authState) {
 
 function renderSmallRingSVG(ratio, color, centerText, subLabel) {
   const clamped = Math.max(0.05, Math.min(1, ratio || 0));
-  const r = 19;
+  const r = 18;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - clamped);
   return `
-    <div style="position:relative;width:48px;height:48px;display:inline-flex;align-items:center;justify-content:center;">
-      <svg viewBox="0 0 48 48" style="width:48px;height:48px;transform:rotate(-90deg);">
-        <circle cx="24" cy="24" r="${r}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="4" />
-        <circle cx="24" cy="24" r="${r}" fill="none" stroke="${color}" stroke-width="4"
+    <div style="position:relative;width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;">
+      <svg viewBox="0 0 44 44" style="width:44px;height:44px;transform:rotate(-90deg);">
+        <circle cx="22" cy="22" r="${r}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="3.8" />
+        <circle cx="22" cy="22" r="${r}" fill="none" stroke="${color}" stroke-width="3.8"
           stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
       </svg>
       <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;">
-        <span style="font-size:0.7rem;font-weight:800;color:#fff;">${centerText}</span>
-        <span style="font-size:0.46rem;font-weight:700;color:rgba(255,255,255,0.72);margin-top:2px;">${subLabel}</span>
+        <span style="font-size:0.66rem;font-weight:800;color:#fff;">${escapeHTML(centerText)}</span>
+        <span style="font-size:0.44rem;font-weight:700;color:rgba(255,255,255,0.74);margin-top:2px;">${escapeHTML(subLabel)}</span>
       </div>
     </div>
   `;
 }
 
 export function renderWidgetStudio(state, summary, widgetState) {
-  const w = widgetState || { themeId: 'navy', customImageUrl: null, showAllTimes: true, generating: false };
+  const w = widgetState || { customImageUrl: null, studioTab: 'widgets', selectedSlot: null, generating: false };
   const s = state.settings;
-  const now = new Date();
-  const info = getNextPrayerCountdown(now, s.city, s.district, s.customCoords);
-  const [hh, mm] = info.countdownStr.split(':').map(Number);
-  const minsLeft = Math.max(1, hh * 60 + mm);
-  const hijri = getHijriDate(now);
-  const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const inlineDate = `${now.getDate()} ${DAYS_SHORT_TR[now.getDay()]}`;
+  const cfg = mergeWidgetConfig({
+    ...(s.widgetConfig || {}),
+    ...(w.themeId ? { themeId: w.themeId } : {})
+  });
+  const snap = buildWidgetSnapshot({ state, settings: s, summary, config: cfg });
+  const studioTab = w.studioTab || 'widgets';
+  const theme = WALLPAPER_THEMES.find((t) => t.id === cfg.themeId) || WALLPAPER_THEMES[0];
+  const clkStyle = CLOCK_STYLES.find((c) => c.id === cfg.clockStyle) || CLOCK_STYLES[0];
+  const glassFill = `rgba(14, 28, 44, ${cfg.glassOpacity.toFixed(2)})`;
 
-  const theme = WALLPAPER_THEMES.find((t) => t.id === w.themeId) || WALLPAPER_THEMES[0];
   const bgStyle = w.customImageUrl
-    ? `background: linear-gradient(180deg, rgba(7,17,30,0.58) 0%, rgba(7,17,30,0.22) 70%), url('${escapeHTML(w.customImageUrl)}') center/cover no-repeat;`
+    ? `background: linear-gradient(180deg, rgba(7,17,30,0.54) 0%, rgba(7,17,30,0.22) 72%), url('${escapeHTML(w.customImageUrl)}') center ${cfg.bgPosY}% / cover no-repeat;`
     : `background: linear-gradient(160deg, ${theme.c1}, ${theme.c2}, ${theme.c3});`;
 
-  const showAll = w.showAllTimes !== false;
-  const vakitCells = info.times
-    .map((pt) => {
-      const isNext = pt.key === info.next.key;
+  const colTemplate = cfg.slots
+    .map((id) => (WIDGET_CATALOG.find((item) => item.id === id)?.size === 'wide' ? '2.15fr' : '1fr'))
+    .join(' ');
+
+  const slotHtmlList = cfg.slots
+    .map((slotId, idx) => {
+      const data = snap.getWidgetRenderData(slotId);
+      const isSelected = w.selectedSlot === idx;
+      const cls = [
+        'lock-widget-box',
+        idx === 0 ? 'primary' : '',
+        data.kind === 'ring' ? 'lock-widget-ring' : '',
+        isSelected ? 'selected-slot' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const inner =
+        data.kind === 'ring'
+          ? renderSmallRingSVG(data.ratio, data.color, data.center, data.sub)
+          : `
+            <div class="lock-widget-loc" style="color:${data.accent || '#F5CE73'};">${escapeHTML(data.kicker)}</div>
+            <div class="lock-widget-main ${data.smallMain ? 'small' : ''}">${escapeHTML(data.main)}</div>
+            <div class="lock-widget-sub">${escapeHTML(data.sub)}</div>
+          `;
+
       return `
-        <div class="lock-vakit-cell ${isNext ? 'active' : ''}">
-          <div style="font-size:0.58rem;font-weight:700;color:${isNext ? '#F5CE73' : 'rgba(255,255,255,0.72)'};">${pt.label}</div>
-          <div style="font-size:0.72rem;font-weight:800;color:${isNext ? '#FDE68A' : '#FFFFFF'};margin-top:2px;">${pt.timeStr}</div>
+        <div class="${cls}" style="background:${glassFill};" data-widget-slot="${idx}" data-widget-id="${escapeHTML(slotId)}" data-action="select-widget-slot" data-slot="${idx}">
+          <span class="lock-slot-badge">⋮⋮</span>
+          ${inner}
         </div>
       `;
     })
     .join('');
 
+  const vakitCells = snap.info.times
+    .map((pt) => {
+      const isNext = pt.key === snap.info.next.key;
+      return `
+        <div class="lock-vakit-cell ${isNext ? 'active' : ''}">
+          <div style="font-size:0.54rem;font-weight:700;color:${isNext ? '#F5CE73' : 'rgba(255,255,255,0.72)'};">${pt.label}</div>
+          <div style="font-size:0.68rem;font-weight:800;color:${isNext ? '#FDE68A' : '#FFFFFF'};margin-top:2px;">${pt.timeStr}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const blockLabels = {
+    widget_row: 'Araç Satırı',
+    vakit_strip: '6 Vakit Şeridi',
+    footer_bar: 'Hicri & Borç'
+  };
+
+  const blocksHtml = cfg.blocksOrder
+    .map((blockId) => {
+      if (blockId === 'vakit_strip' && !cfg.showVakitStrip) return '';
+      if (blockId === 'footer_bar' && !cfg.showFooter) return '';
+
+      let body = '';
+      if (blockId === 'widget_row') {
+        body = `<div class="lock-widgets-row" style="grid-template-columns:${colTemplate};">${slotHtmlList}</div>`;
+      } else if (blockId === 'vakit_strip') {
+        body = `<div class="lock-vakit-strip" style="background:${glassFill};">${vakitCells}</div>`;
+      } else if (blockId === 'footer_bar') {
+        body = `<div class="lock-footer-pill" style="background:rgba(14,28,44,${(cfg.glassOpacity * 0.78).toFixed(2)});">${escapeHTML(snap.footerText)}</div>`;
+      }
+
+      return `
+        <div class="lock-block-wrap" data-block-wrap="${blockId}">
+          <div class="lock-block-bar">
+            <span class="lock-drag-handle" data-block-handle="${blockId}" title="Yukarı/aşağı sürükle">⋮⋮ ${blockLabels[blockId]}</span>
+            <span style="opacity:0.65;font-size:0.54rem;">sürükle</span>
+          </div>
+          ${body}
+        </div>
+      `;
+    })
+    .join('');
+
+  const usedSet = new Set(cfg.slots);
+  const paletteHtml = WIDGET_CATALOG.map((item) => {
+    const isInUse = usedSet.has(item.id);
+    const sizeLabel = item.size === 'wide' ? 'Geniş' : 'Kare';
+    return `
+      <div class="widget-palette-item ${isInUse ? 'in-use' : ''}" data-palette-widget="${item.id}" data-action="apply-palette-widget" data-widget-id="${item.id}">
+        <span class="widget-palette-icon">${item.icon}</span>
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+            <strong style="font-size:0.78rem;">${escapeHTML(item.label)}</strong>
+            <span class="badge ${item.size === 'wide' ? 'badge-gold' : 'badge-green'}" style="font-size:0.58rem;padding:1px 6px;">${sizeLabel}</span>
+          </div>
+          <div style="font-size:0.68rem;color:var(--text-muted);margin-top:2px;line-height:1.3;">${escapeHTML(item.desc)}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
   const themeButtons = WALLPAPER_THEMES.map((t) => {
-    const active = !w.customImageUrl && w.themeId === t.id;
+    const active = !w.customImageUrl && cfg.themeId === t.id;
     return `
       <button class="chip ${active ? 'active' : ''}" data-action="set-widget-theme" data-theme-id="${t.id}" type="button">
         <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:linear-gradient(135deg,${t.c1},${t.c3});border:1px solid rgba(255,255,255,0.45);margin-right:5px;"></span>
@@ -1763,68 +1855,168 @@ export function renderWidgetStudio(state, summary, widgetState) {
     `;
   }).join('');
 
-  const dailyPct = summary.todayDoneCount / Math.max(1, summary.activeCount);
-  const kazaPct = (summary.prayerProgressPct || 0) / 100;
+  const clockButtons = CLOCK_STYLES.map((c) => `
+    <button class="chip ${cfg.clockStyle === c.id ? 'active' : ''}" data-action="set-widget-clock" data-clock-id="${c.id}" type="button">${escapeHTML(c.label)}</button>
+  `).join('');
 
-  return `
-    <section class="card" style="padding:14px;">
-      <div class="card-header" style="margin-bottom:10px;">
-        <div>
-          <h2 class="card-title">Kilit Ekranı Araç Takımı Stüdyosu</h2>
-          <p class="card-subtitle">Kendi fotoğrafın veya özel temayla kilit ekranı duvar kağıdını indir</p>
-        </div>
+  const inlineButtons = INLINE_MODES.map((m) => `
+    <button class="chip ${cfg.inlineMode === m.id ? 'active' : ''}" data-action="set-widget-inline" data-inline-id="${m.id}" type="button">${escapeHTML(m.label)}</button>
+  `).join('');
+
+  const hintText =
+    w.selectedSlot !== null && w.selectedSlot !== undefined
+      ? `✨ ${w.selectedSlot + 1}. kutu seçili — değiştirmek için aşağıdan bir araca dokunun veya kilit ekranında başka kutunun üzerine sürükleyin.`
+      : '👆 İpucu: Kilit ekranındaki araçları birbirinin üzerine sürükleyip yer değiştirin, blokları (⋮⋮) yukarı/aşağı taşıyın veya katalogdan sürükleyin.';
+
+  let tabPanelHtml = '';
+  if (studioTab === 'widgets') {
+    tabPanelHtml = `
+      <div style="font-size:0.74rem;color:var(--gold);background:var(--gold-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;line-height:1.38;font-weight:600;">
+        ${hintText}
       </div>
-
-      <div class="lock-preview-frame" style="${bgStyle}">
-        <div class="lock-inline-mock">${escapeHTML(inlineDate)} &bull; ${escapeHTML(info.next.label)} ${escapeHTML(info.next.timeStr)} (${escapeHTML(formatDurationTR(minsLeft))})</div>
-        <div class="lock-clock-mock">${clockStr}</div>
-
-        <div class="lock-widgets-row">
-          <div class="lock-widget-box primary">
-            <div class="lock-widget-loc">${escapeHTML(info.locationLabel)}</div>
-            <div class="lock-widget-main">${escapeHTML(info.next.label.toUpperCase('tr-TR'))} &nbsp;${escapeHTML(info.next.timeStr)}</div>
-            <div class="lock-widget-sub">${escapeHTML(formatDurationTR(minsLeft))} kaldı</div>
-          </div>
-
-          <div class="lock-widget-box lock-widget-ring">
-            ${renderSmallRingSVG(dailyPct, '#10B981', `${summary.todayDoneCount}/${summary.activeCount}`, 'VAKİT')}
-          </div>
-
-          <div class="lock-widget-box lock-widget-ring">
-            ${renderSmallRingSVG(kazaPct, '#F0C35E', `%${summary.prayerProgressPct || 0}`, 'KAZA')}
-          </div>
-        </div>
-
-        ${showAll ? `<div class="lock-vakit-strip">${vakitCells}</div>` : ''}
-
-        <div style="margin-top:12px;font-size:0.65rem;color:rgba(255,255,255,0.78);font-weight:600;">
-          ${hijri.formatted ? `${escapeHTML(hijri.formatted)} &bull; ` : ''}Kaza: ${formatNumber(summary.totalPrayerDebt)} vakit &bull; Oruç: ${formatNumber(summary.totalFastDebt)} gün
-        </div>
+      <div class="widget-palette-grid">
+        ${paletteHtml}
       </div>
-
-      <div style="margin-top:14px;">
-        <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:8px;">Arka Plan Teması</div>
-        <div class="chip-row">${themeButtons}</div>
+      <div class="setting-row" style="margin-top:12px;">
+        <div class="setting-info">
+          <strong>6 Vakit Şeridi</strong>
+          <span>Günün tüm vakit saatlerini blok olarak ekle/kaldır</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-widget-cfg="showVakitStrip" ${cfg.showVakitStrip ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
       </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Hicri Tarih &amp; Borç Çubuğu</strong>
+          <span>Alt bilgi şeridini göster</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-widget-cfg="showFooter" ${cfg.showFooter ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Saati PNG Görseline Göm</strong>
+          <span>iOS/Android kendi saatini gösterdiği için kapalı önerilir</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-widget-cfg="embedClock" ${cfg.embedClock ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
+      </div>
+    `;
+  } else if (studioTab === 'theme') {
+    tabPanelHtml = `
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:8px;">Hazır Temalar</div>
+      <div class="chip-row">${themeButtons}</div>
 
       <div class="btn-row" style="margin-top:10px;">
         <button class="btn btn-soft btn-sm" data-action="upload-widget-bg" type="button">🖼️ Kendi Fotoğrafını Seç</button>
         ${w.customImageUrl ? `<button class="btn btn-subtle btn-sm" data-action="clear-widget-bg" type="button">✕ Fotoğrafı Kaldır</button>` : ''}
       </div>
 
-      <div class="setting-row" style="margin-top:10px;">
-        <div class="setting-info">
-          <strong>6 Vakit Şeridini Göster</strong>
-          <span>Duvar kağıdında günün tüm vakit saatleri alt şeritte görünür</span>
+      ${
+        w.customImageUrl
+          ? `
+        <div style="margin-top:12px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
+            <span>Fotoğraf Dikey Hizası</span>
+            <span>%${cfg.bgPosY}</span>
+          </div>
+          <div class="lock-slider-row">
+            <span style="font-size:0.7rem;color:var(--text-muted);">Üst</span>
+            <input type="range" min="0" max="100" value="${cfg.bgPosY}" data-widget-range="bgPosY" />
+            <span style="font-size:0.7rem;color:var(--text-muted);">Alt</span>
+          </div>
+        </div>`
+          : ''
+      }
+
+      <div style="margin-top:12px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
+          <span>Cam Kart Şeffaflığı</span>
+          <span>%${Math.round(cfg.glassOpacity * 100)}</span>
         </div>
-        <label class="switch">
-          <input type="checkbox" data-widget-opt="showAllTimes" ${showAll ? 'checked' : ''} />
-          <span class="slider"></span>
-        </label>
+        <div class="lock-slider-row">
+          <span style="font-size:0.7rem;color:var(--text-muted);">Saydam</span>
+          <input type="range" min="35" max="92" value="${Math.round(cfg.glassOpacity * 100)}" data-widget-range="glassOpacity" />
+          <span style="font-size:0.7rem;color:var(--text-muted);">Koyu</span>
+        </div>
+      </div>
+    `;
+  } else {
+    tabPanelHtml = `
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Önizleme Saat Stili</div>
+      <div class="chip-row" style="margin-bottom:12px;">${clockButtons}</div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Saat Üstü Bilgi Satırı</div>
+      <div class="chip-row" style="margin-bottom:12px;">${inlineButtons}</div>
+
+      <div style="margin-top:6px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
+          <span>Araçların Dikey Konumu</span>
+          <span>${cfg.dockOffsetY > 60 ? 'Alt Bölge' : 'Saat Altı'}</span>
+        </div>
+        <div class="lock-slider-row">
+          <span style="font-size:0.7rem;color:var(--text-muted);">Üst</span>
+          <input type="range" min="-20" max="160" value="${cfg.dockOffsetY}" data-widget-range="dockOffsetY" />
+          <span style="font-size:0.7rem;color:var(--text-muted);">Alt</span>
+        </div>
       </div>
 
-      <button class="btn btn-primary" style="width:100%;margin-top:12px;" data-action="download-lock-wallpaper" type="button" ${w.generating ? 'disabled' : ''}>
-        ${w.generating ? '⏳ Duvar Kağıdı Hazırlanıyor...' : '⬇️ 1170×2532 Kilit Ekranı Duvar Kağıdını İndir'}
+      <button class="btn btn-subtle btn-sm" style="margin-top:12px;" data-action="reset-widget-config" type="button">↺ Varsayılan Düzene Sıfırla</button>
+    `;
+  }
+
+  return `
+    <section class="card" style="padding:14px;">
+      <div class="card-header" style="margin-bottom:12px;">
+        <div>
+          <h2 class="card-title">Dinamik Kilit Ekranı Stüdyosu</h2>
+          <p class="card-subtitle">Araçları sürükle-bırak ile yerleştir, değiştir ve duvar kağıdı olarak indir</p>
+        </div>
+      </div>
+
+      <div class="lock-studio-stage">
+        <div id="lock-phone-shell" class="lock-phone-shell" style="${bgStyle}">
+          <div>
+            <div class="lock-status-bar">
+              <span>İbadet Takip</span>
+              <div class="lock-dynamic-island"></div>
+              <span>5G 🔋</span>
+            </div>
+
+            <div class="lock-clock-area">
+              <div class="lock-inline-mock">${escapeHTML(snap.inlineText)}</div>
+              <div class="lock-clock-mock" style="font-weight:${clkStyle.weight};color:${clkStyle.color};">${snap.clockStr}</div>
+            </div>
+          </div>
+
+          <div id="lock-dock-area" class="lock-dock-area" style="transform:translateY(${Math.round(cfg.dockOffsetY * 0.45)}px);">
+            ${blocksHtml}
+          </div>
+
+          <div class="lock-bottom-shortcuts">
+            <span class="lock-hw-btn">🔦</span>
+            <span class="lock-home-bar"></span>
+            <span class="lock-hw-btn">📷</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="segmented" style="margin:14px 0 12px;">
+        <button class="seg-btn ${studioTab === 'widgets' ? 'active' : ''}" data-action="set-widget-studio-tab" data-tab="widgets" type="button">🧩 Araçlar</button>
+        <button class="seg-btn ${studioTab === 'theme' ? 'active' : ''}" data-action="set-widget-studio-tab" data-tab="theme" type="button">🎨 Tema &amp; Foto</button>
+        <button class="seg-btn ${studioTab === 'layout' ? 'active' : ''}" data-action="set-widget-studio-tab" data-tab="layout" type="button">⚙️ Konum &amp; Saat</button>
+      </div>
+
+      ${tabPanelHtml}
+
+      <button class="btn btn-primary" style="width:100%;margin-top:14px;" data-action="download-lock-wallpaper" type="button" ${w.generating ? 'disabled' : ''}>
+        ${w.generating ? '⏳ 1170×2532 Hazırlanıyor...' : '⬇️ Özel Tasarımı İndir (1170×2532 PNG)'}
       </button>
     </section>
 
@@ -1851,19 +2043,19 @@ export function renderWidgetStudio(state, summary, widgetState) {
         <div class="list-item">
           <div class="list-item-main">
             <div class="list-item-title"><span>📱 1. Kilit Ekranı Duvar Kağıdı (iOS &amp; Android)</span></div>
-            <div class="list-item-sub">İndirdiğin 1170×2532 görseli Ayarlar → Duvar Kağıdı kısmından kilit ekranına koyabilirsin; saat alanı üstte boş bırakılmıştır.</div>
+            <div class="list-item-sub">Sürükle-bırak ile oluşturduğun 1170×2532 görseli Ayarlar → Duvar Kağıdı kısmından kilit ekranına koyabilirsin.</div>
           </div>
         </div>
         <div class="list-item">
           <div class="list-item-main">
             <div class="list-item-title"><span>⚡ 2. Uygulama İkonu Hızlı Kısayolları</span></div>
-            <div class="list-item-sub">"Ana Ekrana Ekle" yaptıktan sonra ikona basılı tutarak Vakitler, Namaz Hocası, Duvar Kağıdı ve Hatim ekranlarına tek dokunuşla açabilirsin.</div>
+            <div class="list-item-sub">"Ana Ekrana Ekle" sonrası ikona basılı tutarak Vakitler, Teheccüt, Hoca, Duvar Kağıdı ve Hatim ekranlarına tek dokunuşla açabilirsin.</div>
           </div>
         </div>
         <div class="list-item">
           <div class="list-item-main">
             <div class="list-item-title"><span>🧩 3. Gerçek iOS WidgetKit &amp; Android Widget</span></div>
-            <div class="list-item-sub">Tarayıcı/PWA siteleri sistem araç takımına doğrudan widget ekleyemez; mağaza/yerel derleme için <code>native-widgets/</code> iOS &amp; Android şablonları projeye dahil edilmiştir.</div>
+            <div class="list-item-sub">Tarayıcı/PWA siteleri sistem araç takımına doğrudan widget ekleyemez; yerel derleme için <code>native-widgets/</code> iOS &amp; Android şablonları hazırdır.</div>
           </div>
         </div>
       </div>

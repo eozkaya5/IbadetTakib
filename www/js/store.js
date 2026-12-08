@@ -77,7 +77,20 @@ function createDefaultState() {
       teheccutEnabled: true,
       teheccutWakeMode: 'last_third',
       teheccutTone: 'ney_chime',
-      teheccutSleepReminder: true
+      teheccutSleepReminder: true,
+      widgetConfig: {
+        themeId: 'navy',
+        clockStyle: 'thin',
+        inlineMode: 'prayer',
+        glassOpacity: 0.72,
+        bgPosY: 50,
+        dockOffsetY: 0,
+        embedClock: false,
+        slots: ['next_prayer', 'ring_prayer', 'ring_kaza'],
+        blocksOrder: ['widget_row', 'vakit_strip', 'footer_bar'],
+        showVakitStrip: true,
+        showFooter: true
+      }
     }
   };
 }
@@ -172,7 +185,11 @@ class IbadetStore {
       logs: Array.isArray(data?.logs) ? data.logs.slice(0, MAX_LOGS) : [],
       settings: {
         ...def.settings,
-        ...(data?.settings || {})
+        ...(data?.settings || {}),
+        widgetConfig: {
+          ...def.settings.widgetConfig,
+          ...(data?.settings?.widgetConfig || {})
+        }
       }
     };
   }
@@ -965,6 +982,15 @@ class IbadetStore {
 
   updateSettings(partial) {
     this.state.settings = { ...this.state.settings, ...partial };
+    this._notify();
+  }
+
+  updateWidgetConfig(partial) {
+    const prev = this.state.settings.widgetConfig || {};
+    this.state.settings = {
+      ...this.state.settings,
+      widgetConfig: { ...prev, ...partial }
+    };
     this._notify();
   }
 
