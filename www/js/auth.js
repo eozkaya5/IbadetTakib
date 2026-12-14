@@ -4,6 +4,8 @@ import { getFirebaseConfig } from './firebase-config.js';
 
 const LOCAL_ACCOUNTS_KEY = 'ibadet_takip_local_accounts_v1';
 const LOCAL_SESSION_KEY = 'ibadet_takip_local_session_v1';
+const LOCAL_UPDATED_AT_KEY = 'ibadet_takip_updated_at_v1';
+const LAST_CLOUD_UID_KEY = 'ibadet_takip_last_uid_v1';
 
 async function hashPassword(str) {
   try {
@@ -76,6 +78,21 @@ class AuthService {
     this._fbMod = null;
     this._initPromise = null;
     this._syncDebounce = null;
+    this._pendingSnapshot = null;
+    this._suppressNextAuthPull = false;
+    this._isRegistering = false;
+    this._onCloudDataLoaded = null;
+    this._onSessionChange = null;
+  }
+
+  _updatedAtKey(uid = this.user?.uid) {
+    return uid ? `ibadet_takip_updated_at_${uid}` : LOCAL_UPDATED_AT_KEY;
+  }
+
+  _emitSessionChange(user, opts = {}) {
+    if (typeof this._onSessionChange === 'function') {
+      this._onSessionChange(user, opts);
+    }
   }
 
   subscribe(fn) {
@@ -87,8 +104,14 @@ class AuthService {
     for (const fn of this.listeners) fn(this);
   }
 
-  init(onCloudDataLoaded) {
-    this._onCloudDataLoaded = onCloudDataLoaded;
+  init(callbacksOrFn) {
+    if (typeof callbacksOrFn === 'function') {
+      this._onCloudDataLoaded = callbacksOrFn;
+      this._onSessionChange = null;
+    } else {
+      this._onCloudDataLoaded = callbacksOrFn?.onCloudDataLoaded || null;
+      this._onSessionChange = callbacksOrFn?.onSessionChange || null;
+    }
     this._initPromise = this._doInit();
     return this._initPromise;
   }
@@ -127,8 +150,13 @@ class AuthService {
               provider: fbUser.providerData?.[0]?.providerId === 'google.com' ? 'google' : 'password',
               isCloud: true
             };
+            this._emitSessionChange(this.user, { isNewRegistration: this._isRegistering });
             this._notify();
-            await this.pullFromCloud();
+            if (this._suppressNextAuthPull) {
+              this._suppressNextAuthPull = false;
+            } else {
+              await this.pullFromCloud();
+            }
           } else {
             this._restoreLocalSession();
             this._notify();
@@ -153,6 +181,7 @@ class AuthService {
     } catch {
       this.user = null;
     }
+    this._emitSessionChange(this.user, {});
   }
 
   async _registerLocal({ name, email, password }) {
@@ -173,6 +202,7 @@ class AuthService {
     saveLocalAccounts(accounts);
     localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(newUser));
     this.user = newUser;
+    this._emitSessionChange(newUser, { isNewRegistration: true });
     this._notify();
     return newUser;
   }
@@ -197,6 +227,7 @@ class AuthService {
     };
     localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(sessionUser));
     this.user = sessionUser;
+    this._emitSessionChange(sessionUser, { isNewRegistration: false });
     this._notify();
     return sessionUser;
   }
@@ -218,6 +249,12 @@ class AuthService {
       return cred.user;
     } catch (e) {
       const code = e?.code || '';
+      const isNativeShell = Boolean(window.Capacitor?.isNativePlatform?.());
+      if (isNativeShell && (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/unauthorized-domain' || code === 'auth/popup-blocked')) {
+        const nativeErr = new Error('Mobil uygulama içinde Google penceresi tarayıcı kısıtı nedeniyle açılamadı. E-posta / Şifre ile bulut hesabınıza giriş yapabilir veya yerel yedekleme kullanabilirsiniz.');
+        nativeErr.code = code;
+        throw nativeErr;
+      }
       if (code === 'auth/popup-blocked') {
         await authMod.signInWithRedirect(this._fbAuth, provider);
         return null;
@@ -239,6 +276,8 @@ class AuthService {
     if (this.isCloudReady && this._fbAuth && this._fbMod) {
       try {
         const { authMod } = this._fbMod;
+        this._suppressNextAuthPull = true;
+        this._isRegistering = true;
         const cred = await authMod.createUserWithEmailAndPassword(this._fbAuth, cleanEmail, password);
         if (cleanName) {
           await authMod.updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
@@ -251,6 +290,7 @@ class AuthService {
           provider: 'password',
           isCloud: true
         };
+        this._emitSessionChange(this.user, { isNewRegistration: true });
         this._notify();
         return this.user;
       } catch (err) {
@@ -263,6 +303,9 @@ class AuthService {
           return this._registerLocal({ name: cleanName, email: cleanEmail, password });
         }
         throw new Error(friendlyAuthError(err));
+      } finally {
+        this._suppressNextAuthPull = false;
+        this._isRegistering = false;
       }
     }
 
@@ -288,6 +331,7 @@ class AuthService {
           provider: 'password',
           isCloud: true
         };
+        this._emitSessionChange(this.user, { isNewRegistration: false });
         this._notify();
         return this.user;
       } catch (err) {
@@ -328,6 +372,8 @@ class AuthService {
           return this._loginLocal({ email: cleanEmail, password });
         }
         throw new Error(friendlyAuthError(err));
+      } finally {
+        this._suppressNextAuthPull = false;
       }
     }
 
@@ -347,6 +393,8 @@ class AuthService {
         return true;
       } catch (err) {
         throw new Error(friendlyAuthError(err));
+      } finally {
+        this._suppressNextAuthPull = false;
       }
     }
     throw new Error('Yerel hesaplarda şifre sıfırlama için bulut bağlantısı gerekir.');
@@ -354,6 +402,12 @@ class AuthService {
 
   // --- ÇIKIŞ YAP ---
   async logout() {
+    await this.flushCloudSave();
+    if (this._syncDebounce) {
+      clearTimeout(this._syncDebounce);
+      this._syncDebounce = null;
+    }
+    this._pendingSnapshot = null;
     if (this.isCloudReady && this._fbAuth && this._fbMod) {
       await this._fbMod.authMod.signOut(this._fbAuth).catch(() => {});
     }
@@ -361,16 +415,31 @@ class AuthService {
     this.user = null;
     this.syncStatus = 'idle';
     this.cloudErrorCode = null;
+    this._emitSessionChange(null, { isLogout: true });
     this._notify();
   }
 
   // --- BULUT SENKRONİZASYON (FIRESTORE) ---
   scheduleCloudSave(appStateSnapshot) {
     if (!this.user?.isCloud || !this._fbDb || !this._fbMod) return;
+    this._pendingSnapshot = appStateSnapshot;
     if (this._syncDebounce) clearTimeout(this._syncDebounce);
     this._syncDebounce = setTimeout(() => {
-      this.pushToCloud(appStateSnapshot);
-    }, 1500);
+      const snap = this._pendingSnapshot;
+      this._pendingSnapshot = null;
+      if (snap) this.pushToCloud(snap);
+    }, 800);
+  }
+
+  async flushCloudSave() {
+    if (this._syncDebounce) {
+      clearTimeout(this._syncDebounce);
+      this._syncDebounce = null;
+    }
+    if (!this.user?.isCloud || !this._fbDb || !this._fbMod || !this._pendingSnapshot) return false;
+    const snap = this._pendingSnapshot;
+    this._pendingSnapshot = null;
+    return await this.pushToCloud(snap);
   }
 
   async pushToCloud(appStateSnapshot) {
@@ -381,23 +450,28 @@ class AuthService {
       this._notify();
       const { fsMod } = this._fbMod;
       const ref = fsMod.doc(this._fbDb, 'users', this.user.uid);
+      // Firestore undefined alanları reddettiği için JSON üzerinden temizle
+      const cleanData = JSON.parse(JSON.stringify(appStateSnapshot));
+      const nowIso = new Date().toISOString();
       await fsMod.setDoc(
         ref,
         {
-          profile: { name: this.user.name, email: this.user.email },
-          data: appStateSnapshot,
-          updatedAt: new Date().toISOString()
+          profile: { name: this.user.name || '', email: this.user.email || '' },
+          data: cleanData,
+          updatedAt: nowIso
         },
         { merge: true }
       );
-      this.lastSyncedAt = new Date().toISOString();
+      localStorage.setItem(this._updatedAtKey(), nowIso);
+      localStorage.setItem(LAST_CLOUD_UID_KEY, this.user.uid);
+      this.lastSyncedAt = nowIso;
       this.syncStatus = 'synced';
       this._notify();
       return true;
     } catch (e) {
       console.warn('Bulut kaydı uyarısı:', e?.code || e?.message);
       this.syncStatus = 'error';
-      this.cloudErrorCode = e?.code || 'unknown';
+      this.cloudErrorCode = e?.code || e?.message || 'unknown';
       this._notify();
       return false;
     }
@@ -413,7 +487,20 @@ class AuthService {
       const ref = fsMod.doc(this._fbDb, 'users', this.user.uid);
       const snap = await fsMod.getDoc(ref);
       if (snap.exists() && snap.data()?.data && typeof this._onCloudDataLoaded === 'function') {
-        this._onCloudDataLoaded(snap.data().data);
+        const cloudUpdatedAt = snap.data().updatedAt || '';
+        const localUpdatedAt = localStorage.getItem(this._updatedAtKey()) || '';
+        const lastUid = localStorage.getItem(LAST_CLOUD_UID_KEY) || '';
+        // Aynı kullanıcı cihazda çevrimdışı daha yeni bir değişiklik yaptıysa buluttaki eski veriyle ezme
+        if (lastUid === this.user.uid && localUpdatedAt && cloudUpdatedAt && localUpdatedAt > cloudUpdatedAt) {
+          this.syncStatus = 'synced';
+          this._notify();
+          return true;
+        }
+        this._onCloudDataLoaded(snap.data().data, cloudUpdatedAt);
+        localStorage.setItem(LAST_CLOUD_UID_KEY, this.user.uid);
+        if (cloudUpdatedAt) localStorage.setItem(this._updatedAtKey(), cloudUpdatedAt);
+      } else {
+        localStorage.setItem(LAST_CLOUD_UID_KEY, this.user.uid);
       }
       this.lastSyncedAt = new Date().toISOString();
       this.syncStatus = 'synced';
@@ -422,7 +509,7 @@ class AuthService {
     } catch (e) {
       console.warn('Buluttan veri okuma uyarısı:', e?.code || e?.message);
       this.syncStatus = 'error';
-      this.cloudErrorCode = e?.code || 'unknown';
+      this.cloudErrorCode = e?.code || e?.message || 'unknown';
       this._notify();
       return false;
     }

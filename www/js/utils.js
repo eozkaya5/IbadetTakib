@@ -279,8 +279,17 @@ export function isIOSDevice() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 }
 
+export function isCapacitorNative() {
+  try {
+    return Boolean(window.Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
 export function isStandaloneMode() {
   return (
+    isCapacitorNative() ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true
   );

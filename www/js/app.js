@@ -17,16 +17,19 @@ import {
   calculateKazaDaysByDates,
   triggerHaptic,
   isIOSDevice,
-  isStandaloneMode
+  isStandaloneMode,
+  isCapacitorNative
 } from './utils.js';
-import { getNextPrayerCountdown, findNearestCity, getTahajjudInfo } from './prayerTimes.js';
+import { getNextPrayerCountdown, findNearestCity, getTahajjudInfo, getKuslukInfo, calculateQiblaBearing } from './prayerTimes.js';
 import { GUIDE_PRAYERS, getSurahAudioUrl, buildPrayerSteps, hocaVoice } from './prayerGuide.js';
 import {
   requestReminderPermission,
   sendSweetNotification,
   checkAndFirePrayerReminder,
   checkAndFireTeheccutReminder,
+  checkAndFireKuslukReminder,
   sendTeheccutNotification,
+  sendKuslukNotification,
   buildSampleSweetReminder,
   updateLockScreenPrayerBar,
   clearLockScreenPrayerBar
@@ -36,10 +39,21 @@ import {
   buildTeheccutNotification,
   downloadTeheccutICS,
   teheccutAlarm,
+  normalizeTeheccutTone,
+  saveCustomTeheccutAudio,
+  getCustomTeheccutAudioMeta,
+  clearCustomTeheccutAudio,
+  saveCustomSpokenWakeAudio,
+  clearCustomSpokenWakeAudio,
   getNextTeheccutBlessing,
   buildWeeklySeriesMotivation,
   generateTeheccutCertificatePNG
 } from './teheccut.js';
+import {
+  KUSLUK_SPOKEN_SCRIPTS,
+  buildKuslukNotification,
+  downloadKuslukICS
+} from './kusluk.js';
 import {
   DEFAULT_WIDGET_CONFIG,
   WIDGET_CATALOG,
@@ -51,7 +65,16 @@ import {
   canShareWallpaperFile,
   shareLockWallpaperFile
 } from './widgetStudio.js';
-import { getHijriDate } from './islamic.js';
+import { getHijriDate, ESMAUL_HUSNA } from './islamic.js';
+import { HuzurAudioController, fetchJuzData } from './huzur.js';
+import {
+  ILAHI_COLLECTIONS,
+  fetchArchiveItemTracks,
+  searchIlahisArchive,
+  downloadIlahiTrack,
+  getOfflineIlahiPlaybackUrl,
+  removeOfflineIlahiCache
+} from './ilahi.js';
 import {
   renderDashboard,
   renderNamaz,
@@ -76,7 +99,9 @@ import {
   renderPrayerAdjustModal,
   renderRecordFastModal,
   renderFastDebtModal,
-  renderInstallGuideModal
+  renderOnboardingModal,
+  renderInstallGuideModal,
+  renderEsmaGridHTML
 } from './ui.js';
 
 const TAB_TITLES = {
@@ -91,8 +116,47 @@ const nowInit = new Date();
 const appState = {
   tab: 'dashboard',
   namazSubTab: 'matrix', // 'matrix' | 'kaza' | 'vakitler'
-  kuranSubTab: 'hatim', // 'hatim' | 'yasin' | 'zikir'
+  kuranSubTab: 'hatim', // 'hatim' | 'yasin' | 'zikir' | 'esma' | 'ruh'
+  huzurSubTab: 'kesfet', // 'kesfet' | 'kuran' | 'dua' | 'kissalar'
   hatimFilter: 'all', // 'all' | 'remaining' | 'done'
+  esmaQuery: '',
+  huzurAudioState: {
+    playMode: 'surah',
+    currentSurahId: store.state.huzur?.activeSurahId || 'insirah',
+    juzNum: store.state.huzur?.activeJuz || 1,
+    juzAyahIndex: 0,
+    juzAyahNumber: 0,
+    juzSurahNameTr: '',
+    juzAyahInSurah: 0,
+    isPlaying: false,
+    isLoading: false,
+    error: '',
+    currentTime: 0,
+    duration: 0,
+    natureId: 'none'
+  },
+  juzReader: {
+    juzNum: store.state.huzur?.activeJuz || 1,
+    loading: false,
+    error: '',
+    data: null,
+    surahFilter: 'all',
+    page: 0
+  },
+  ilahi: {
+    collectionId: 'muziksiz',
+    query: '',
+    loading: false,
+    error: '',
+    tracks: [],
+    downloadingIds: {}
+  },
+  qibla: {
+    active: false,
+    heading: null,
+    status: '',
+    alignedNotified: false
+  },
   moreSubTab: 'stats', // 'stats' | 'holy' | 'widgets' | 'settings'
   widget: {
     customImageUrl: null,
@@ -104,15 +168,25 @@ const appState = {
   },
   teheccut: {
     quoteOffset: 0,
+    heartMsgOffset: 0,
+    spokenWakeOffset: 0,
     blessingSeed: 0,
     previewKind: 'wake_call',
     nightstandActive: false,
     alarmRinging: false,
-    lastTriggeredWakeMs: 0
+    lastTriggeredWakeMs: 0,
+    recordingVoice: false,
+    recordingSec: 0
+  },
+  kusluk: {
+    quoteOffset: 0,
+    spokenWakeOffset: 0,
+    previewKind: 'kusluk_call'
   },
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
   dashboardDate: getTodayStr(),
+  dashboardEdit: false,
   matrixEndDate: getTodayStr(),
   activeStamp: 'done', // 'done' | 'kaza_done' | 'missed' | 'mosque' | 'sunnah' | 'exempt' | 'clear'
   activeFastStamp: 'kaza', // 'ramazan' | 'kaza' | 'debt' | 'nafile' | 'adak' | 'kefaret' | 'clear'
@@ -149,11 +223,147 @@ const toastEl = document.getElementById('toast');
 const toastTextEl = document.getElementById('toast-text');
 const toastUndoBtn = document.getElementById('toast-undo');
 const importInput = document.getElementById('import-file-input');
+const teheccutAudioInput = document.getElementById('teheccut-audio-input');
 const widgetBgInput = document.createElement('input');
 widgetBgInput.type = 'file';
 widgetBgInput.accept = 'image/*';
 widgetBgInput.className = 'hidden';
 document.body.appendChild(widgetBgInput);
+
+let _prevHuzurAudioKey = '';
+const huzurAudio = new HuzurAudioController((audioState) => {
+  appState.huzurAudioState = audioState;
+  const key = `${audioState.playMode}|${audioState.currentSurahId}|${audioState.juzNum}|${audioState.juzAyahNumber}|${audioState.ilahiTrackId}|${audioState.isPlaying}|${audioState.isLoading}|${audioState.error}|${audioState.natureId}`;
+  if (audioState.currentSurahId && store.state.huzur?.activeSurahId !== audioState.currentSurahId) {
+    store.setHuzurSurah(audioState.currentSurahId);
+  }
+  if (
+    audioState.playMode === 'juz' &&
+    appState.juzReader.surahFilter === 'all' &&
+    appState.juzReader.juzNum === audioState.juzNum
+  ) {
+    const autoPage = Math.floor((audioState.juzAyahIndex || 0) / 30);
+    if (autoPage !== appState.juzReader.page && audioState.isPlaying) {
+      appState.juzReader.page = autoPage;
+    }
+  }
+  if (key !== _prevHuzurAudioKey) {
+    _prevHuzurAudioKey = key;
+    if (
+      appState.tab === 'zikir' &&
+      appState.kuranSubTab === 'ruh' &&
+      (appState.huzurSubTab === 'kuran' || appState.huzurSubTab === 'ilahi')
+    ) {
+      render();
+    }
+    return;
+  }
+  // Yalnızca zaman çubuğunu yeniden render etmeden güncelle
+  const fill = mainEl.querySelector('.huzur-audio-fill');
+  const timesEl = mainEl.querySelector('.huzur-audio-times');
+  if (fill) {
+    const pct = audioState.duration > 0 ? Math.min(100, Math.round((audioState.currentTime / audioState.duration) * 100)) : 0;
+    fill.style.width = `${pct}%`;
+  }
+  if (timesEl && timesEl.children.length >= 2) {
+    const fmt = (sec) => {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+    timesEl.children[0].textContent = fmt(audioState.currentTime);
+    timesEl.children[1].textContent = audioState.duration > 0 ? fmt(audioState.duration) : '--:--';
+  }
+});
+
+async function loadJuzForReader(juzNum = appState.juzReader.juzNum || 1) {
+  const n = Math.max(1, Math.min(30, Number(juzNum) || 1));
+  const keepSameData = appState.juzReader.data && appState.juzReader.data.juz === n;
+  appState.juzReader.juzNum = n;
+  appState.juzReader.surahFilter = 'all';
+  appState.juzReader.page = 0;
+  appState.juzReader.error = '';
+  store.setHuzurJuz(n);
+
+  if (keepSameData) {
+    appState.juzReader.loading = false;
+    huzurAudio.setJuzQueue(n, appState.juzReader.data.ayahs);
+    render();
+    return;
+  }
+
+  appState.juzReader.loading = true;
+  render();
+  try {
+    const data = await fetchJuzData(n);
+    if (appState.juzReader.juzNum !== n) return;
+    appState.juzReader.data = data;
+    appState.juzReader.loading = false;
+    appState.juzReader.error = '';
+    huzurAudio.setJuzQueue(n, data.ayahs);
+    render();
+  } catch (err) {
+    if (appState.juzReader.juzNum !== n) return;
+    appState.juzReader.loading = false;
+    appState.juzReader.error = err?.message || 'Cüz yüklenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+    render();
+  }
+}
+
+async function loadIlahiCollection(collectionId = 'muziksiz') {
+  appState.ilahi.collectionId = collectionId;
+  appState.ilahi.query = '';
+  appState.ilahi.error = '';
+
+  if (collectionId === 'downloaded') {
+    appState.ilahi.loading = false;
+    const saved = store.state.huzur?.downloadedIlahis || [];
+    huzurAudio.setIlahiQueue(saved);
+    render();
+    return;
+  }
+
+  const col = ILAHI_COLLECTIONS.find((c) => c.id === collectionId) || ILAHI_COLLECTIONS[0];
+  appState.ilahi.loading = true;
+  render();
+  try {
+    const tracks = await fetchArchiveItemTracks(col.archiveId, col.artist, 35);
+    if (appState.ilahi.collectionId !== collectionId) return;
+    appState.ilahi.tracks = tracks;
+    appState.ilahi.loading = false;
+    huzurAudio.setIlahiQueue(tracks);
+    render();
+  } catch (err) {
+    if (appState.ilahi.collectionId !== collectionId) return;
+    appState.ilahi.loading = false;
+    appState.ilahi.error = err?.message || 'İlahi arşivi yüklenemedi.';
+    render();
+  }
+}
+
+async function runIlahiSearch(queryStr) {
+  const q = String(queryStr || '').trim();
+  if (!q) {
+    return loadIlahiCollection(appState.ilahi.collectionId === 'search' ? 'muziksiz' : appState.ilahi.collectionId);
+  }
+  appState.ilahi.collectionId = 'search';
+  appState.ilahi.query = q;
+  appState.ilahi.loading = true;
+  appState.ilahi.error = '';
+  render();
+  try {
+    const tracks = await searchIlahisArchive(q);
+    if (appState.ilahi.query !== q) return;
+    appState.ilahi.tracks = tracks;
+    appState.ilahi.loading = false;
+    huzurAudio.setIlahiQueue(tracks);
+    render();
+  } catch (err) {
+    if (appState.ilahi.query !== q) return;
+    appState.ilahi.loading = false;
+    appState.ilahi.error = err?.message || 'Arama sırasında bağlantı hatası oluştu.';
+    render();
+  }
+}
 
 const nightstandEl = document.createElement('div');
 nightstandEl.id = 'nightstand-overlay';
@@ -251,7 +461,9 @@ function render() {
         showInstallBanner: canInstall,
         quoteOffset: appState.quoteOffset,
         dashboardDate: appState.dashboardDate,
-        activeStamp: appState.activeStamp
+        activeStamp: appState.activeStamp,
+        dashboardEdit: appState.dashboardEdit,
+        allZikirs: store.getAllZikirs()
       });
       break;
     case 'namaz':
@@ -260,7 +472,9 @@ function render() {
         matrixEndDate: appState.matrixEndDate,
         activeStamp: appState.activeStamp,
         guideState: appState.guide,
-        teheccutState: appState.teheccut
+        teheccutState: appState.teheccut,
+        kuslukState: appState.kusluk,
+        qiblaState: appState.qibla
       });
       break;
     case 'oruc':
@@ -273,14 +487,20 @@ function render() {
     case 'zikir':
       mainEl.innerHTML = renderZikir(state, store.getAllZikirs(), {
         kuranSubTab: appState.kuranSubTab,
-        hatimFilter: appState.hatimFilter
+        hatimFilter: appState.hatimFilter,
+        esmaQuery: appState.esmaQuery,
+        huzurSubTab: appState.huzurSubTab,
+        huzurAudioState: appState.huzurAudioState,
+        juzReader: appState.juzReader,
+        ilahiState: appState.ilahi
       });
       break;
     case 'more':
       mainEl.innerHTML = renderMore(state, summary, {
         moreSubTab: appState.moreSubTab,
         authState: auth,
-        widgetState: appState.widget
+        widgetState: appState.widget,
+        weeklyReport: store.getWeeklyReport()
       });
       break;
   }
@@ -304,17 +524,25 @@ function render() {
 
 // Canlı Geri Sayım (1 saniyede bir sayaçları, hatırlatmaları, Stüdyoyu ve Canlı Kilit Ekranını günceller)
 let lastReminderCheckMin = -1;
+function runMinuteReminderChecks() {
+  const s = store.state.settings;
+  checkAndFirePrayerReminder(s, () => {
+    teheccutAlarm.playPhrase('mescid_can', 0.36);
+  });
+  checkAndFireTeheccutReminder(s, store.getSummary());
+  checkAndFireKuslukReminder(s, store.getSummary());
+  if (s.lockScreenBar) {
+    updateLockScreenPrayerBar(s, store.getSummary(), store.state);
+  }
+}
+
 setInterval(() => {
   const now = new Date();
   const s = store.state.settings;
   const minuteChanged = now.getMinutes() !== lastReminderCheckMin;
   if (minuteChanged) {
     lastReminderCheckMin = now.getMinutes();
-    checkAndFirePrayerReminder(s);
-    checkAndFireTeheccutReminder(s, store.getSummary());
-    if (s.lockScreenBar) {
-      updateLockScreenPrayerBar(s, store.getSummary(), store.state);
-    }
+    runMinuteReminderChecks();
   }
   const cdEl = document.getElementById('live-countdown');
   if (cdEl) {
@@ -357,6 +585,7 @@ setInterval(() => {
     if (appState.teheccut.nightstandActive) {
       // Uyanış dakikasına tam ulaşıldıysa yumuşak alarmı başlat
       const diffFromWakeMs = now.getTime() - tInfo.targetWakeMs;
+      let ringingJustStarted = false;
       if (
         diffFromWakeMs >= 0 &&
         diffFromWakeMs <= 60000 &&
@@ -365,11 +594,43 @@ setInterval(() => {
       ) {
         appState.teheccut.alarmRinging = true;
         appState.teheccut.lastTriggeredWakeMs = tInfo.targetWakeMs;
-        teheccutAlarm.startRinging(s.teheccutTone || 'ney_chime');
+        ringingJustStarted = true;
+        teheccutAlarm.startRinging(s.teheccutTone || 'cennet_davet', {
+          spokenWake: s.teheccutSpokenWake !== false,
+          voiceURI: s.teheccutVoiceURI || 'auto'
+        });
         const n = buildTeheccutNotification('wake_call', s, store.getSummary());
         sendTeheccutNotification(n.title, n.body, true);
       }
-      nightstandEl.innerHTML = renderTeheccutNightstand(store.state, appState.teheccut);
+
+      if (ringingJustStarted) {
+        nightstandEl.innerHTML = renderTeheccutNightstand(store.state, appState.teheccut);
+      } else {
+        const clockEl = document.getElementById('nightstand-clock');
+        const cdEl = document.getElementById('nightstand-cd');
+        const subEl = document.getElementById('nightstand-sub');
+        if (clockEl) {
+          clockEl.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        }
+        if (cdEl) {
+          cdEl.textContent = tInfo.isWakeWindow ? `İmsak'a ${tInfo.countdownToImsakStr}` : tInfo.countdownToWakeStr;
+        }
+        if (subEl) {
+          subEl.textContent = `Hedef uyanış: ${tInfo.targetWakeStr} (${tInfo.locationLabel}) • İmsak: ${tInfo.nightEndStr}`;
+        }
+      }
+    }
+  }
+
+  const kusCdEl = document.getElementById('kusluk-live-cd');
+  if (kusCdEl) {
+    const kInfo = getKuslukInfo(now, s.city, s.district, s.customCoords, s.kuslukWakeMode || 'optimal');
+    kusCdEl.textContent = kInfo.isInKusluk ? kInfo.countdownToEndStr : kInfo.countdownToWakeStr;
+    const kusSubEl = document.getElementById('kusluk-live-sub');
+    if (kusSubEl) {
+      kusSubEl.textContent = kInfo.isInKusluk
+        ? `Öğle kerahetine (${kInfo.kuslukEndStr}) kalan süre • Güneş ${kInfo.sunriseStr}`
+        : `${kInfo.targetWakeStr} hedef Kuşluk saatine kalan (${kInfo.locationLabel})`;
     }
   }
 }, 1000);
@@ -442,8 +703,13 @@ function openFirebaseSetup() {
         saveCustomFirebaseConfig(parsed);
         closeModal();
         showToast('Firebase kaydedildi! Bulut bağlantısı başlatılıyor...');
-        await auth.init((cloudData) => {
-          store.importJSON(JSON.stringify({ data: cloudData }));
+        await auth.init({
+          onCloudDataLoaded: (cloudData) => {
+            store.replaceFromCloud(cloudData);
+          },
+          onSessionChange: (user, opts) => {
+            store.switchProfile(user?.uid || null, opts);
+          }
         });
         openAuthModal('login');
       } catch (e) {
@@ -549,7 +815,6 @@ function openAuthModal(initialMode = 'login') {
           showToast('Hesabınız oluşturuldu ve verileriniz bağlandı ✓');
         } else {
           await auth.loginWithEmail({ email, password });
-          if (auth.user?.isCloud) await auth.pullFromCloud();
           closeModal();
           showToast(`Hoş geldiniz, ${auth.user?.name || ''}!`);
         }
@@ -578,7 +843,11 @@ function openProfileModal() {
       syncBtn.addEventListener('click', async () => {
         const ok = await auth.pushToCloud(store.state);
         closeModal();
-        showToast(ok ? 'Verileriniz buluta senkronize edildi ☁️' : 'Senkronizasyon başarısız oldu.');
+        showToast(
+          ok
+            ? 'Verileriniz buluta senkronize edildi ☁️'
+            : `Bulut kaydı başarısız (${auth.cloudErrorCode || 'hata'}) — veriler cihazda saklanıyor.`
+        );
       });
     }
     const connectBtn = document.getElementById('btn-modal-connect-cloud');
@@ -600,7 +869,7 @@ function openProfileModal() {
     document.getElementById('btn-modal-logout').addEventListener('click', async () => {
       await auth.logout();
       closeModal();
-      showToast('Hesaptan çıkış yapıldı.');
+      showToast('Hesaptan çıkış yapıldı; verileriniz hesabınızda güvende.');
     });
   });
 }
@@ -930,6 +1199,83 @@ function handleTeheccutLogged({ rakats = 2, note = '' } = {}) {
   );
 }
 
+let activeVoiceRec = null;
+
+function stopTeheccutVoiceRecording() {
+  if (!activeVoiceRec) return;
+  try {
+    if (activeVoiceRec.timer) clearInterval(activeVoiceRec.timer);
+    if (activeVoiceRec.recorder && activeVoiceRec.recorder.state !== 'inactive') {
+      activeVoiceRec.recorder.stop();
+    }
+  } catch {
+    // sessiz geç
+  }
+}
+
+async function startTeheccutVoiceRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showToast('Bu tarayıcıda doğrudan mikrofon kaydı desteklenmiyor; aşağıdan doğal Türkçe ses seçebilir veya MP3 yükleyebilirsiniz.');
+    return;
+  }
+  try {
+    teheccutAlarm.stopRinging();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    const recorder = new MediaRecorder(stream);
+    const startMs = Date.now();
+    appState.teheccut.recordingVoice = true;
+    appState.teheccut.recordingSec = 0;
+
+    const timer = setInterval(() => {
+      const sec = Math.floor((Date.now() - startMs) / 1000);
+      appState.teheccut.recordingSec = sec;
+      render();
+      if (sec >= 25) stopTeheccutVoiceRecording();
+    }, 1000);
+
+    activeVoiceRec = { recorder, stream, timer };
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+    recorder.onstop = async () => {
+      clearInterval(timer);
+      stream.getTracks().forEach((tr) => tr.stop());
+      appState.teheccut.recordingVoice = false;
+      const dur = Math.max(1, Math.round((Date.now() - startMs) / 1000));
+      appState.teheccut.recordingSec = 0;
+      activeVoiceRec = null;
+      if (chunks.length > 0) {
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          await saveCustomSpokenWakeAudio(blob, dur);
+          render();
+          showToast(`🎙️ ${dur} sn samimi uyandırma sesiniz kaydedildi ✓`);
+          teheccutAlarm.testTone(store.state.settings.teheccutTone || 'cennet_davet', {
+            spokenWake: true,
+            voiceURI: store.state.settings.teheccutVoiceURI || 'auto'
+          });
+          return;
+        } catch (err) {
+          showToast(err?.message || 'Ses kaydı saklanamadı.');
+        }
+      }
+      render();
+    };
+
+    recorder.start();
+    render();
+    showToast('🎙️ Kayıt başladı — istediğiniz samimi uyandırma sözünü söyleyin...');
+  } catch {
+    appState.teheccut.recordingVoice = false;
+    appState.teheccut.recordingSec = 0;
+    activeVoiceRec = null;
+    render();
+    showToast('Mikrofon izni verilmedi; cihaz ayarlarından izin verebilirsiniz.');
+  }
+}
+
 // Ana İçerik Olay Delegasyonu
 mainEl.addEventListener('click', (e) => {
   const target = e.target.closest('[data-action]');
@@ -942,6 +1288,37 @@ mainEl.addEventListener('click', (e) => {
       setTab(target.dataset.tab);
       break;
 
+    case 'toggle-dashboard-edit':
+      appState.dashboardEdit = !appState.dashboardEdit;
+      triggerHaptic(haptics, 10);
+      render();
+      break;
+
+    case 'move-dash-card': {
+      const cardId = target.dataset.cardId;
+      const dir = Number(target.dataset.dir) || 0;
+      if (cardId && store.moveDashboardCard(cardId, dir)) {
+        triggerHaptic(haptics, 8);
+      }
+      break;
+    }
+
+    case 'toggle-dash-card-vis': {
+      const cardId = target.dataset.cardId;
+      if (cardId) {
+        const nowHidden = store.toggleDashboardCardVisibility(cardId);
+        triggerHaptic(haptics, 10);
+        showToast(nowHidden ? 'Kart Özet ekranından gizlendi.' : 'Kart Özet ekranına geri açıldı ✓');
+      }
+      break;
+    }
+
+    case 'reset-dashboard-layout':
+      store.resetDashboardLayout();
+      triggerHaptic(haptics, 14);
+      showToast('Özet düzeni varsayılana sıfırlandı ✓');
+      break;
+
     case 'set-namaz-subtab':
       if (target.dataset.subtab !== 'guide') stopGuideVoice();
       appState.namazSubTab = target.dataset.subtab;
@@ -949,10 +1326,10 @@ mainEl.addEventListener('click', (e) => {
       break;
 
     case 'enable-reminders': {
+      const hasNotifApi = 'Notification' in window;
       const alreadyActive =
         store.state.settings.remindersEnabled &&
-        'Notification' in window &&
-        Notification.permission === 'granted';
+        (isCapacitorNative() || !hasNotifApi || Notification.permission === 'granted');
 
       if (alreadyActive) {
         store.updateSettings({ remindersEnabled: false });
@@ -962,16 +1339,23 @@ mainEl.addEventListener('click', (e) => {
       }
 
       requestReminderPermission().then(async (perm) => {
-        if (perm === 'granted') {
+        if (perm === 'granted' || perm === 'unsupported') {
           store.updateSettings({ remindersEnabled: true });
-          const sample = buildSampleSweetReminder(store.state.settings.city);
-          await sendSweetNotification(sample.title, sample.body);
+          if (perm === 'granted') {
+            const sample = buildSampleSweetReminder(store.state.settings.city);
+            await sendSweetNotification(sample.title, sample.body);
+          }
           showToast('🔔 Namaz hatırlatıcısı açıldı!');
         } else if (perm === 'denied') {
-          showToast('Tarayıcı bildirim izni kapalı; tarayıcı ayarlarından açabilirsiniz.');
+          store.updateSettings({ remindersEnabled: false });
+          showToast(
+            isStandaloneMode()
+              ? 'Bildirim izni kapalı; Telefon Ayarları → Uygulamalar → İbadet Takip → Bildirimler (veya Chrome Site Ayarları) üzerinden açın.'
+              : 'Tarayıcı bildirim izni engelli; adres çubuğundan bildirim izni verin.'
+          );
         } else {
-          store.updateSettings({ remindersEnabled: true });
-          showToast('Namaz hatırlatıcısı uygulama içi kart olarak açıldı.');
+          store.updateSettings({ remindersEnabled: false });
+          showToast('Bildirimleri açmak için tarayıcı izin penceresinde “İzin Ver” seçin.');
         }
         render();
       });
@@ -1143,6 +1527,133 @@ mainEl.addEventListener('click', (e) => {
       setTab('namaz');
       break;
 
+    case 'open-kusluk':
+      appState.namazSubTab = 'kusluk';
+      setTab('namaz');
+      break;
+
+    case 'set-kusluk-wake-mode':
+      store.updateSettings({ kuslukWakeMode: target.dataset.mode || 'optimal' });
+      triggerHaptic(haptics, 8);
+      showToast('Kuşluk hatırlatma saati güncellendi ✓');
+      break;
+
+    case 'set-kusluk-tone': {
+      const tone = normalizeTeheccutTone(target.dataset.tone || 'cennet_davet');
+      store.updateSettings({ kuslukTone: tone });
+      teheccutAlarm.testTone(tone, {
+        spokenWake: store.state.settings.kuslukSpokenWake !== false,
+        scriptIndex: appState.kusluk.spokenWakeOffset,
+        scriptList: KUSLUK_SPOKEN_SCRIPTS
+      });
+      triggerHaptic(haptics, 10);
+      break;
+    }
+
+    case 'next-kusluk-spoken-script':
+      appState.kusluk.spokenWakeOffset++;
+      render();
+      teheccutAlarm.testTone(store.state.settings.kuslukTone || 'cennet_davet', {
+        spokenWake: store.state.settings.kuslukSpokenWake !== false,
+        scriptIndex: appState.kusluk.spokenWakeOffset,
+        scriptList: KUSLUK_SPOKEN_SCRIPTS
+      });
+      break;
+
+    case 'test-kusluk-tone':
+      teheccutAlarm.testTone(store.state.settings.kuslukTone || 'cennet_davet', {
+        spokenWake: store.state.settings.kuslukSpokenWake !== false,
+        scriptIndex: appState.kusluk.spokenWakeOffset,
+        scriptList: KUSLUK_SPOKEN_SCRIPTS
+      });
+      showToast('☀️ Kuşluk davet sesi çalınıyor...');
+      break;
+
+    case 'stop-kusluk-tone':
+      teheccutAlarm.stopRinging();
+      showToast('⏹ Ses durduruldu.');
+      break;
+
+    case 'download-kusluk-ics': {
+      const info = downloadKuslukICS(store.state.settings);
+      triggerHaptic(haptics, 16);
+      showToast(`📅 ${info.targetWakeStr} Kuşluk hatırlatıcısı (.ics) indirildi!`);
+      break;
+    }
+
+    case 'next-kusluk-quote':
+      appState.kusluk.quoteOffset++;
+      triggerHaptic(haptics, 8);
+      render();
+      break;
+
+    case 'select-kusluk-preview':
+      appState.kusluk.previewKind = target.dataset.kind || 'kusluk_call';
+      render();
+      break;
+
+    case 'send-kusluk-sample': {
+      const kind = target.dataset.kind || 'kusluk_call';
+      const n = buildKuslukNotification(
+        kind,
+        store.state.settings,
+        store.getSummary(),
+        appState.kusluk.quoteOffset
+      );
+      requestReminderPermission().then(async (perm) => {
+        if (perm === 'granted') {
+          await sendKuslukNotification(n.title, n.body, kind === 'kusluk_call');
+        }
+        showToast(`${n.title}: ${n.body}`);
+      });
+      break;
+    }
+
+    case 'set-kusluk-series': {
+      const days = Number(target.dataset.days) || 7;
+      store.setKuslukSeriesTarget(days);
+      triggerHaptic(haptics, 10);
+      showToast(`🔥 Kuşluk seri hedefi ${days} gün olarak ayarlandı ✓`);
+      break;
+    }
+
+    case 'toggle-kusluk-day': {
+      const dateStr = target.dataset.date || getTodayStr();
+      const res = store.toggleKuslukDate(dateStr, 2);
+      if (res.added) {
+        triggerHaptic(haptics, 22);
+        showToast(
+          res.seriesCompleted
+            ? `🎉 Tebrikler! ${res.seriesCompleted.badgeTitle} tamamlandı!`
+            : '☀️ Kuşluk namazı kılındı olarak işaretlendi ✓',
+          true
+        );
+      } else {
+        triggerHaptic(haptics, 10);
+        showToast('Kuşluk işareti kaldırıldı.', true);
+      }
+      break;
+    }
+
+    case 'log-kusluk': {
+      const rk = Number(target.dataset.rakats) || 2;
+      const res = store.recordKusluk({ date: getTodayStr(), rakats: rk, note: 'Kuşluk (Duhâ)' });
+      triggerHaptic(haptics, 22);
+      showToast(
+        res.seriesCompleted
+          ? `🎉 Tebrikler! ${res.seriesCompleted.badgeTitle} kazanıldı!`
+          : `☀️ +${rk} rekât Kuşluk namazı kaydedildi. Allah kabul etsin!`,
+        true
+      );
+      break;
+    }
+
+    case 'delete-kusluk':
+      if (store.deleteKuslukRecord(target.dataset.id)) {
+        showToast('Kuşluk kaydı silindi.', true);
+      }
+      break;
+
     case 'set-teheccut-wake-mode':
       store.updateSettings({ teheccutWakeMode: target.dataset.mode || 'last_third' });
       triggerHaptic(haptics, 8);
@@ -1150,16 +1661,82 @@ mainEl.addEventListener('click', (e) => {
       break;
 
     case 'set-teheccut-tone': {
-      const tone = target.dataset.tone || 'ney_chime';
+      const tone = normalizeTeheccutTone(target.dataset.tone || 'seher_ney');
+      if (tone === 'custom' && !getCustomTeheccutAudioMeta()) {
+        if (teheccutAudioInput) {
+          teheccutAudioInput.value = '';
+          teheccutAudioInput.click();
+        }
+        break;
+      }
       store.updateSettings({ teheccutTone: tone });
-      teheccutAlarm.testTone(tone);
+      teheccutAlarm.testTone(tone, {
+        spokenWake: store.state.settings.teheccutSpokenWake !== false,
+        scriptIndex: appState.teheccut.spokenWakeOffset,
+        voiceURI: store.state.settings.teheccutVoiceURI || 'auto'
+      });
       triggerHaptic(haptics, 10);
       break;
     }
 
+    case 'next-teheccut-spoken-script':
+      appState.teheccut.spokenWakeOffset++;
+      render();
+      teheccutAlarm.testTone(store.state.settings.teheccutTone || 'cennet_davet', {
+        spokenWake: store.state.settings.teheccutSpokenWake !== false,
+        scriptIndex: appState.teheccut.spokenWakeOffset,
+        voiceURI: store.state.settings.teheccutVoiceURI || 'auto',
+        preferRecorded: false
+      });
+      break;
+
+    case 'start-teheccut-voice-rec':
+      startTeheccutVoiceRecording();
+      break;
+
+    case 'stop-teheccut-voice-rec':
+      stopTeheccutVoiceRecording();
+      break;
+
+    case 'clear-teheccut-voice-rec':
+      teheccutAlarm.stopRinging();
+      clearCustomSpokenWakeAudio().then(() => {
+        render();
+        showToast('Kayıtlı ses kaldırıldı.');
+      });
+      break;
+
+    case 'pick-teheccut-audio':
+      if (teheccutAudioInput) {
+        teheccutAudioInput.value = '';
+        teheccutAudioInput.click();
+      }
+      break;
+
+    case 'clear-teheccut-audio':
+      teheccutAlarm.stopRinging();
+      clearCustomTeheccutAudio().then(() => {
+        if (normalizeTeheccutTone(store.state.settings.teheccutTone) === 'custom') {
+          store.updateSettings({ teheccutTone: 'cennet_davet' });
+        } else {
+          render();
+        }
+        showToast('Özel alarm sesi kaldırıldı.');
+      });
+      break;
+
     case 'test-teheccut-tone':
-      teheccutAlarm.testTone(store.state.settings.teheccutTone || 'ney_chime');
-      showToast('🔊 Teheccüt uyandırma sesi çalınıyor...');
+      teheccutAlarm.testTone(store.state.settings.teheccutTone || 'cennet_davet', {
+        spokenWake: store.state.settings.teheccutSpokenWake !== false,
+        scriptIndex: appState.teheccut.spokenWakeOffset,
+        voiceURI: store.state.settings.teheccutVoiceURI || 'auto'
+      });
+      showToast('🕊️ Teheccüt uyandırma sesi ve daveti çalınıyor...');
+      break;
+
+    case 'stop-teheccut-tone':
+      teheccutAlarm.stopRinging();
+      showToast('⏹ Ses durduruldu.');
       break;
 
     case 'download-teheccut-ics': {
@@ -1205,11 +1782,59 @@ mainEl.addEventListener('click', (e) => {
       break;
     }
 
+    case 'toggle-teheccut-day': {
+      const dateStr = target.dataset.date || getTodayStr();
+      const res = store.toggleTeheccutDate(dateStr, 2);
+      const haptics = store.state.settings.haptics;
+      if (res.added) {
+        triggerHaptic(haptics, 22);
+        if (res.seriesCompleted) {
+          const blessing = getNextTeheccutBlessing(appState.teheccut.blessingSeed++);
+          openTeheccutSeriesCelebration(res.seriesCompleted, res.summary, blessing, true);
+        } else {
+          showToast('🌙 Teheccüt kılındı olarak işaretlendi ✓', true);
+        }
+      } else {
+        triggerHaptic(haptics, 10);
+        showToast('Teheccüt işareti kaldırıldı.', true);
+      }
+      break;
+    }
+
     case 'log-teheccut': {
       const rk = Number(target.dataset.rakats) || 2;
       handleTeheccutLogged({ rakats: rk });
       break;
     }
+
+    case 'start-qibla-compass':
+      startQiblaCompass();
+      break;
+
+    case 'stop-qibla-compass':
+      stopQiblaCompass();
+      render();
+      break;
+
+    case 'zikir-from-esma': {
+      const esma = ESMAUL_HUSNA.find((e) => e.id === target.dataset.esmaId);
+      if (esma) {
+        store.addCustomZikir({ id: esma.id, title: esma.name, arabic: esma.arabic, target: esma.target });
+        appState.kuranSubTab = 'zikir';
+        setTab('zikir');
+        triggerHaptic(haptics, 14);
+        showToast(`📿 "${esma.name}" Zikirmatik'e açıldı ✓`);
+      }
+      break;
+    }
+
+    case 'share-weekly-report':
+      shareWeeklyReportPNG();
+      break;
+
+    case 'open-onboarding':
+      openOnboardingModal();
+      break;
 
     case 'open-latest-teheccut-celebration': {
       const summary = store.getSummary();
@@ -1306,6 +1931,15 @@ mainEl.addEventListener('click', (e) => {
       triggerHaptic(haptics, 8);
       break;
 
+    case 'set-widget-dock-pos': {
+      const offset = Number(target.dataset.offset);
+      if (Number.isFinite(offset)) {
+        store.updateWidgetConfig({ dockOffsetY: offset });
+        triggerHaptic(haptics, 8);
+      }
+      break;
+    }
+
     case 'reset-widget-config':
       appState.widget.customImageUrl = null;
       appState.widget.selectedSlot = null;
@@ -1398,7 +2032,13 @@ mainEl.addEventListener('click', (e) => {
                     if (btn) btn.textContent = '🔄 Kilit Ekranı Sabit Vakit Çubuğu Aktif ✓';
                     showToast('📌 Dinamik Kilit Ekranı Vakit Çubuğu güncellendi!');
                   } else {
-                    showToast('Kilit ekranı çubuğu için tarayıcı bildirim izni gerekir.');
+                    const deniedMsg =
+                      'Notification' in window && Notification.permission === 'denied'
+                        ? (isStandaloneMode()
+                            ? 'Bildirim izni kapalı; Telefon Ayarları → Uygulamalar → İbadet Takip → Bildirimler üzerinden açabilirsiniz. Duvar kağıdı indirmek için bildirim izni gerekmez.'
+                            : 'Bildirim izni tarayıcıda engelli (adres çubuğu ayarlarından açabilirsiniz). Duvar kağıdı indirmek için bildirim izni gerekmez.')
+                        : 'Bildirim çubuğu için tarayıcı bildirim izni gerekir (duvar kağıdını PNG olarak doğrudan indirebilirsiniz).';
+                    showToast(deniedMsg);
                   }
                 });
               });
@@ -1659,11 +2299,17 @@ mainEl.addEventListener('click', (e) => {
 
     case 'prayer-kaza-minus': {
       const key = target.dataset.key;
-      const reduced = store.completePrayerKaza(key, 1);
-      if (reduced > 0) {
+      const hadDebt = (store.state.prayers.debt[key] || 0) > 0;
+      const added = store.completePrayerKaza(key, 1);
+      if (added > 0) {
         triggerHaptic(haptics, 14);
         const info = PRAYER_LIST.find((p) => p.key === key);
-        showToast(`${info?.label || key} kaza kılındı (−1)`, true);
+        showToast(
+          hadDebt
+            ? `${info?.label || key} kaza kılındı (borçtan −1) ✓`
+            : `${info?.label || key} kaza kılındı (toplam kazaya +1) ✓`,
+          true
+        );
       }
       break;
     }
@@ -1682,13 +2328,24 @@ mainEl.addEventListener('click', (e) => {
       break;
 
     case 'full-day-kaza': {
-      const reduced = store.completeFullDayKaza(1);
-      if (reduced > 0) {
+      const hadDebt = store.getSummary().totalPrayerDebt > 0;
+      const added = store.completeFullDayKaza(1);
+      if (added > 0) {
         triggerHaptic(haptics, 22);
-        showToast(`1 tam gün kaza düşüldü (${reduced} vakit) ✓`, true);
+        showToast(
+          hadDebt
+            ? `1 tam gün kaza kaydedildi (${added} vakit borçtan düşüldü) ✓`
+            : `1 tam gün kaza kaydedildi (+${added} vakit toplam kazaya eklendi) ✓`,
+          true
+        );
       }
       break;
     }
+
+    case 'open-kaza-tab':
+      appState.namazSubTab = 'kaza';
+      setTab('namaz');
+      break;
 
     case 'open-kaza-calc':
       openKazaCalc();
@@ -1746,12 +2403,50 @@ mainEl.addEventListener('click', (e) => {
 
     case 'set-kuran-subtab':
       appState.kuranSubTab = target.dataset.subtab;
-      render();
+      if (
+        appState.kuranSubTab === 'ruh' &&
+        appState.huzurSubTab === 'kuran' &&
+        store.state.huzur?.kuranMode === 'cuz' &&
+        !appState.juzReader.data &&
+        !appState.juzReader.loading
+      ) {
+        loadJuzForReader(appState.juzReader.juzNum || store.state.huzur?.activeJuz || 1);
+      } else if (
+        appState.kuranSubTab === 'ruh' &&
+        appState.huzurSubTab === 'ilahi' &&
+        !appState.ilahi.tracks.length &&
+        !appState.ilahi.loading
+      ) {
+        loadIlahiCollection(appState.ilahi.collectionId || 'muziksiz');
+      } else {
+        render();
+      }
       break;
 
     case 'open-hatim-subtab':
       appState.kuranSubTab = target.dataset.subtab || 'hatim';
+      if (target.dataset.huzurSub) appState.huzurSubTab = target.dataset.huzurSub;
+      if (target.dataset.surah) {
+        store.setHuzurSettings({ kuranMode: 'sure' });
+        huzurAudio.selectSurah(target.dataset.surah, false);
+      }
       setTab('zikir');
+      if (
+        appState.kuranSubTab === 'ruh' &&
+        appState.huzurSubTab === 'kuran' &&
+        store.state.huzur?.kuranMode === 'cuz' &&
+        !appState.juzReader.data &&
+        !appState.juzReader.loading
+      ) {
+        loadJuzForReader(appState.juzReader.juzNum || store.state.huzur?.activeJuz || 1);
+      } else if (
+        appState.kuranSubTab === 'ruh' &&
+        appState.huzurSubTab === 'ilahi' &&
+        !appState.ilahi.tracks.length &&
+        !appState.ilahi.loading
+      ) {
+        loadIlahiCollection(appState.ilahi.collectionId || 'muziksiz');
+      }
       break;
 
     case 'set-hatim-filter':
@@ -1967,6 +2662,302 @@ mainEl.addEventListener('click', (e) => {
       }
       break;
 
+    case 'set-huzur-mood':
+      store.setHuzurMood(target.dataset.id);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'set-huzur-subtab':
+      appState.huzurSubTab = target.dataset.subtab || 'kesfet';
+      if (target.dataset.surah) {
+        store.setHuzurSettings({ kuranMode: 'sure' });
+        huzurAudio.selectSurah(target.dataset.surah, false);
+      } else if (
+        appState.huzurSubTab === 'kuran' &&
+        store.state.huzur?.kuranMode === 'cuz' &&
+        !appState.juzReader.data &&
+        !appState.juzReader.loading
+      ) {
+        loadJuzForReader(appState.juzReader.juzNum || store.state.huzur?.activeJuz || 1);
+        break;
+      } else if (
+        appState.huzurSubTab === 'ilahi' &&
+        appState.ilahi.collectionId !== 'downloaded' &&
+        !appState.ilahi.tracks.length &&
+        !appState.ilahi.loading
+      ) {
+        loadIlahiCollection(appState.ilahi.collectionId || 'muziksiz');
+        break;
+      }
+      triggerHaptic(haptics, 6);
+      render();
+      break;
+
+    case 'toggle-huzur-step': {
+      const done = store.toggleHuzurDailyStep(target.dataset.step);
+      triggerHaptic(haptics, done ? 16 : 8);
+      if (done) showToast('Manevi adım tamamlandı ✓');
+      break;
+    }
+
+    case 'toggle-huzur-bookmark': {
+      const added = store.toggleHuzurBookmark({
+        id: target.dataset.bmId,
+        kind: target.dataset.bmKind || 'ayet',
+        title: target.dataset.bmTitle || '',
+        sub: target.dataset.bmSub || '',
+        mood: target.dataset.bmMood || store.state.huzur?.selectedMood || 'sukunet'
+      });
+      triggerHaptic(haptics, 10);
+      showToast(added ? 'Yer imlerine kaydedildi ⭐' : 'Yer imlerinden kaldırıldı.');
+      break;
+    }
+
+    case 'open-mood-zikir':
+      if (target.dataset.id) store.setActiveZikir(target.dataset.id);
+      appState.kuranSubTab = 'zikir';
+      setTab('zikir');
+      triggerHaptic(haptics, 10);
+      break;
+
+    case 'huzur-select-surah':
+      huzurAudio.selectSurah(target.dataset.id, huzurAudio.isPlaying);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'huzur-toggle-play':
+      huzurAudio.togglePlay(target.dataset.id || store.state.huzur?.activeSurahId || 'insirah');
+      triggerHaptic(haptics, 10);
+      break;
+
+    case 'huzur-prev-surah':
+      huzurAudio.stepSurah(-1);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'huzur-next-surah':
+      huzurAudio.stepSurah(1);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'huzur-seek-bar': {
+      const rect = target.getBoundingClientRect();
+      if (rect.width > 0) {
+        huzurAudio.seekRatio((e.clientX - rect.left) / rect.width);
+      }
+      break;
+    }
+
+    case 'huzur-set-nature':
+      huzurAudio.setNatureSound(target.dataset.id);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'huzur-font-size':
+      store.setHuzurSettings({ fontSize: target.dataset.size || 'md' });
+      triggerHaptic(haptics, 6);
+      break;
+
+    case 'huzur-toggle-translit':
+      store.setHuzurSettings({ showTranslit: !store.state.huzur?.showTranslit });
+      triggerHaptic(haptics, 6);
+      break;
+
+    case 'huzur-set-kuran-mode': {
+      const mode = target.dataset.mode === 'cuz' ? 'cuz' : 'sure';
+      store.setHuzurSettings({ kuranMode: mode });
+      if (mode === 'cuz') {
+        loadJuzForReader(appState.juzReader.juzNum || store.state.huzur?.activeJuz || 1);
+      }
+      triggerHaptic(haptics, 6);
+      break;
+    }
+
+    case 'open-juz-reader': {
+      const n = Math.max(1, Math.min(30, Number(target.dataset.juz) || 1));
+      store.setHuzurSettings({ kuranMode: 'cuz', activeJuz: n });
+      appState.kuranSubTab = 'ruh';
+      appState.huzurSubTab = 'kuran';
+      setTab('zikir');
+      loadJuzForReader(n);
+      triggerHaptic(haptics, 8);
+      break;
+    }
+
+    case 'huzur-select-juz': {
+      const n = Math.max(1, Math.min(30, Number(target.dataset.juz) || 1));
+      loadJuzForReader(n);
+      triggerHaptic(haptics, 6);
+      break;
+    }
+
+    case 'huzur-step-juz': {
+      const delta = Number(target.dataset.delta) || 1;
+      const cur = appState.juzReader.juzNum || 1;
+      const next = ((cur - 1 + delta + 30) % 30) + 1;
+      loadJuzForReader(next);
+      triggerHaptic(haptics, 6);
+      break;
+    }
+
+    case 'huzur-juz-surah-filter':
+      appState.juzReader.surahFilter = target.dataset.surah || 'all';
+      appState.juzReader.page = 0;
+      render();
+      break;
+
+    case 'huzur-juz-page':
+      appState.juzReader.page = Math.max(0, Number(target.dataset.page) || 0);
+      render();
+      mainEl.querySelector('.huzur-player-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+
+    case 'huzur-toggle-juz-play': {
+      const n = appState.juzReader.juzNum || 1;
+      const ayahs = appState.juzReader.data?.ayahs || [];
+      if (ayahs.length) {
+        huzurAudio.toggleJuzPlay(n, ayahs);
+        triggerHaptic(haptics, 10);
+      }
+      break;
+    }
+
+    case 'huzur-play-juz-ayah': {
+      const idx = Number(target.dataset.index) || 0;
+      const n = appState.juzReader.juzNum || 1;
+      const ayahs = appState.juzReader.data?.ayahs || [];
+      if (ayahs.length) {
+        huzurAudio.playJuzAyah(idx, ayahs, n);
+        triggerHaptic(haptics, 8);
+      }
+      break;
+    }
+
+    case 'huzur-prev-juz-ayah':
+      huzurAudio.stepJuzAyah(-1);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'huzur-next-juz-ayah':
+      huzurAudio.stepJuzAyah(1);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'ilahi-select-collection':
+      loadIlahiCollection(target.dataset.id || 'muziksiz');
+      triggerHaptic(haptics, 6);
+      break;
+
+    case 'ilahi-search': {
+      const inp = document.getElementById('ilahi-search-input');
+      runIlahiSearch(inp ? inp.value : appState.ilahi.query);
+      break;
+    }
+
+    case 'ilahi-play-track': {
+      const tid = target.dataset.id;
+      const pool =
+        appState.ilahi.collectionId === 'downloaded'
+          ? (store.state.huzur?.downloadedIlahis || [])
+          : appState.ilahi.tracks;
+      const tr = pool.find((t) => t.id === tid);
+      if (tr) {
+        huzurAudio.toggleIlahiPlay(tr, pool, getOfflineIlahiPlaybackUrl);
+        triggerHaptic(haptics, 8);
+      }
+      break;
+    }
+
+    case 'ilahi-toggle-play': {
+      const pool =
+        appState.ilahi.collectionId === 'downloaded'
+          ? (store.state.huzur?.downloadedIlahis || [])
+          : appState.ilahi.tracks;
+      huzurAudio.toggleIlahiPlay(null, pool, getOfflineIlahiPlaybackUrl);
+      triggerHaptic(haptics, 10);
+      break;
+    }
+
+    case 'ilahi-prev':
+      huzurAudio.stepIlahi(-1, true, getOfflineIlahiPlaybackUrl);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'ilahi-next':
+      huzurAudio.stepIlahi(1, true, getOfflineIlahiPlaybackUrl);
+      triggerHaptic(haptics, 8);
+      break;
+
+    case 'ilahi-download-track': {
+      const tid = target.dataset.id;
+      const pool = [
+        ...(appState.ilahi.tracks || []),
+        ...(store.state.huzur?.downloadedIlahis || [])
+      ];
+      const tr = pool.find((t) => t.id === tid);
+      if (!tr || appState.ilahi.downloadingIds[tid]) break;
+      appState.ilahi.downloadingIds[tid] = true;
+      render();
+      downloadIlahiTrack(tr)
+        .then((meta) => {
+          delete appState.ilahi.downloadingIds[tid];
+          store.saveDownloadedIlahi(meta);
+          triggerHaptic(haptics, 16);
+          showToast(`"${meta.title}" indirildi ve çevrimdışı eklendi ✓`);
+        })
+        .catch((err) => {
+          delete appState.ilahi.downloadingIds[tid];
+          render();
+          showToast(err?.message || 'İndirme başarısız.');
+        });
+      break;
+    }
+
+    case 'ilahi-remove-download': {
+      const tid = target.dataset.id;
+      const existing = (store.state.huzur?.downloadedIlahis || []).find((d) => d.id === tid);
+      if (existing?.url) removeOfflineIlahiCache(existing.url);
+      store.removeDownloadedIlahi(tid);
+      showToast('İndirilen ilahi kaldırıldı.');
+      break;
+    }
+
+    case 'add-personal-dua': {
+      const inputEl = document.getElementById('huzur-dua-input');
+      const moodEl = document.getElementById('huzur-dua-mood');
+      const val = inputEl?.value.trim() || '';
+      if (!val) {
+        showToast('Lütfen dua metni yazın.');
+        break;
+      }
+      store.addPersonalDua(val, moodEl?.value || store.state.huzur?.selectedMood || 'sukunet');
+      triggerHaptic(haptics, 14);
+      showToast('Duan kişisel defterine eklendi 🤲');
+      break;
+    }
+
+    case 'amin-personal-dua':
+      store.incrementPersonalDuaAmin(target.dataset.id);
+      triggerHaptic(haptics, 10);
+      break;
+
+    case 'toggle-dua-answered':
+      store.togglePersonalDuaAnswered(target.dataset.id);
+      triggerHaptic(haptics, 12);
+      break;
+
+    case 'delete-personal-dua':
+      store.deletePersonalDua(target.dataset.id);
+      showToast('Dua notu silindi.');
+      break;
+
+    case 'toggle-community-amin': {
+      const amined = store.toggleCommunityAmin(target.dataset.id);
+      triggerHaptic(haptics, 12);
+      if (amined) showToast('Âmin! Dualarda buluştuk 🤲');
+      break;
+    }
+
     case 'open-auth-modal':
       openAuthModal(target.dataset.mode || 'login');
       break;
@@ -1977,12 +2968,16 @@ mainEl.addEventListener('click', (e) => {
 
     case 'sync-cloud-now':
       auth.pushToCloud(store.state).then((ok) => {
-        showToast(ok ? 'Verileriniz buluta kaydedildi ☁️' : 'Bulut kaydı başarısız.');
+        showToast(
+          ok
+            ? 'Verileriniz buluta kaydedildi ☁️'
+            : `Bulut kaydı başarısız (${auth.cloudErrorCode || 'hata'}).`
+        );
       });
       break;
 
     case 'auth-logout':
-      auth.logout().then(() => showToast('Hesaptan çıkış yapıldı.'));
+      auth.logout().then(() => showToast('Hesaptan çıkış yapıldı; verileriniz hesabınızda güvende.'));
       break;
 
     case 'set-theme':
@@ -2024,7 +3019,23 @@ nightstandEl.addEventListener('click', (e) => {
   if (!target) return;
   const action = target.dataset.action;
   if (action === 'test-teheccut-tone') {
-    teheccutAlarm.testTone(store.state.settings.teheccutTone || 'ney_chime');
+    teheccutAlarm.testTone(store.state.settings.teheccutTone || 'cennet_davet', {
+      spokenWake: store.state.settings.teheccutSpokenWake !== false,
+      scriptIndex: appState.teheccut.spokenWakeOffset
+    });
+    showToast('🕊️ Uyandırma sesi ve manevi davet çalınıyor...');
+  } else if (action === 'stop-teheccut-tone') {
+    teheccutAlarm.stopRinging();
+    showToast('⏹ Ses durduruldu.');
+  } else if (action === 'pick-teheccut-audio') {
+    if (teheccutAudioInput) {
+      teheccutAudioInput.value = '';
+      teheccutAudioInput.click();
+    }
+  } else if (action === 'next-nightstand-message') {
+    appState.teheccut.heartMsgOffset = (appState.teheccut.heartMsgOffset || 0) + 1;
+    triggerHaptic(haptics, 8);
+    nightstandEl.innerHTML = renderTeheccutNightstand(store.state, appState.teheccut);
   } else if (action === 'stop-teheccut-ring') {
     appState.teheccut.alarmRinging = false;
     teheccutAlarm.stopRinging();
@@ -2045,6 +3056,27 @@ nightstandEl.addEventListener('click', (e) => {
   }
 });
 
+nightstandEl.addEventListener('change', (e) => {
+  if (e.target?.id === 'nightstand-tone-select') {
+    const tone = normalizeTeheccutTone(e.target.value);
+    if (tone === 'custom' && !getCustomTeheccutAudioMeta()) {
+      e.target.value = normalizeTeheccutTone(store.state.settings.teheccutTone);
+      if (teheccutAudioInput) {
+        teheccutAudioInput.value = '';
+        teheccutAudioInput.click();
+      }
+      return;
+    }
+    store.updateSettings({ teheccutTone: tone });
+    teheccutAlarm.testTone(tone, {
+      spokenWake: store.state.settings.teheccutSpokenWake !== false,
+      scriptIndex: appState.teheccut.spokenWakeOffset
+    });
+    triggerHaptic(haptics, 10);
+    showToast('🔊 Alarm sesi değiştirildi ve önizleniyor.');
+  }
+});
+
 // Tam Ekran Canlı Kilit Ekranı Çıkış Olayı
 liveLockEl.addEventListener('click', (e) => {
   const target = e.target.closest('[data-action="exit-live-lockscreen"]');
@@ -2054,23 +3086,45 @@ liveLockEl.addEventListener('click', (e) => {
   render();
 });
 
-// Stüdyo Kaydırıcılarını Anlık Önizleme ile Güncelle
+// Stüdyo Kaydırıcılarını Anlık Önizleme ile Güncelle & Esma Arama
 mainEl.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'esma-search-input') {
+    appState.esmaQuery = el.value;
+    const grid = document.getElementById('esma-grid-list');
+    if (grid) {
+      grid.innerHTML = renderEsmaGridHTML(appState.esmaQuery);
+    }
+    return;
+  }
   const rangeKey = el.dataset?.widgetRange;
   if (!rangeKey) return;
   const val = Number(el.value);
   if (rangeKey === 'dockOffsetY') {
     const dock = document.getElementById('lock-dock-area');
     if (dock) dock.style.transform = `translateY(${Math.round(val * 0.45)}px)`;
+    const lbl = document.getElementById('studio-dock-pos-label');
+    if (lbl) lbl.textContent = val > 95 ? 'Alt Bölge' : (val >= 35 ? 'Orta Bölge' : 'Saat Altı');
   } else if (rangeKey === 'bgPosY') {
     const shell = document.getElementById('lock-phone-shell');
     if (shell) shell.style.backgroundPosition = `center ${val}%`;
+    const lbl = document.getElementById('studio-bgpos-label');
+    if (lbl) lbl.textContent = `%${val}`;
   } else if (rangeKey === 'glassOpacity') {
-    const alpha = Math.max(0.35, Math.min(0.92, val / 100)).toFixed(2);
+    const pct = Math.round(Math.max(35, Math.min(92, val)));
+    const alpha = (pct / 100).toFixed(2);
     mainEl.querySelectorAll('#lock-phone-shell .lock-widget-box, #lock-phone-shell .lock-vakit-strip').forEach((node) => {
       node.style.background = `rgba(14, 28, 44, ${alpha})`;
     });
+    const lbl = document.getElementById('studio-glass-label');
+    if (lbl) lbl.textContent = `%${pct}`;
+  }
+});
+
+mainEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target?.id === 'ilahi-search-input') {
+    e.preventDefault();
+    runIlahiSearch(e.target.value);
   }
 });
 
@@ -2085,6 +3139,26 @@ function clearDragVisuals() {
 
 mainEl.addEventListener('pointerdown', (e) => {
   if (e.button !== undefined && e.button !== 0) return;
+
+  // Özet Düzenleme Modu Kart Sürükle-Bırak (butonlara basılmadıysa tüm satır veya tutamak sürüklenebilir)
+  const dashRowEl = !e.target.closest('button') ? e.target.closest('[data-dash-drag]') : null;
+  if (dashRowEl) {
+    const rect = dashRowEl.getBoundingClientRect();
+    widgetDrag = {
+      mode: 'dash_card',
+      fromCardId: dashRowEl.dataset.dashDrag,
+      sourceEl: dashRowEl,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      started: false,
+      ghostEl: null
+    };
+    return;
+  }
+
   const handleEl = e.target.closest('[data-block-handle]');
   const slotEl = !handleEl ? e.target.closest('[data-widget-slot]') : null;
   const paletteEl = !handleEl && !slotEl ? e.target.closest('[data-palette-widget]') : null;
@@ -2113,7 +3187,7 @@ window.addEventListener('pointermove', (e) => {
   const dx = e.clientX - widgetDrag.startX;
   const dy = e.clientY - widgetDrag.startY;
   if (!widgetDrag.started) {
-    if (Math.hypot(dx, dy) < 8) return;
+    if (Math.hypot(dx, dy) < 6) return;
     widgetDrag.started = true;
     widgetDrag.sourceEl.classList.add('dragging');
     const ghost = widgetDrag.sourceEl.cloneNode(true);
@@ -2131,7 +3205,12 @@ window.addEventListener('pointermove', (e) => {
 
   mainEl.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
   const els = document.elementsFromPoint(e.clientX, e.clientY);
-  if (widgetDrag.mode === 'block') {
+  if (widgetDrag.mode === 'dash_card') {
+    const overDash = els.map((x) => x.closest?.('[data-dash-drag]')).find(Boolean);
+    if (overDash && overDash.dataset.dashDrag !== widgetDrag.fromCardId) {
+      overDash.classList.add('drop-target');
+    }
+  } else if (widgetDrag.mode === 'block') {
     const overBlock = els.map((x) => x.closest?.('[data-block-wrap]')).find(Boolean);
     if (overBlock && overBlock.dataset.blockWrap !== widgetDrag.fromBlock) {
       overBlock.classList.add('drop-target');
@@ -2157,6 +3236,17 @@ function finishWidgetDrag(e) {
   }, 90);
 
   const els = document.elementsFromPoint(e.clientX, e.clientY);
+
+  if (d.mode === 'dash_card') {
+    const overDash = els.map((x) => x.closest?.('[data-dash-drag]')).find(Boolean);
+    const toCardId = overDash?.dataset.dashDrag;
+    if (toCardId && toCardId !== d.fromCardId && store.reorderDashboardCard(d.fromCardId, toCardId)) {
+      triggerHaptic(store.state.settings.haptics, 14);
+      showToast('Kart sırası güncellendi ✓');
+    }
+    return;
+  }
+
   const cfg = mergeWidgetConfig(store.state.settings.widgetConfig);
 
   if (d.mode === 'block') {
@@ -2205,6 +3295,10 @@ window.addEventListener('pointercancel', () => {
 // Ayar Input Değişiklikleri & Çizelge Tarihe Git
 mainEl.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'huzur-juz-select') {
+    loadJuzForReader(Number(el.value) || 1);
+    return;
+  }
   if (el.id === 'guide-reciter-select') {
     appState.guide.reciterId = el.value || 'maher';
     store.updateSettings({ guideReciter: appState.guide.reciterId });
@@ -2213,6 +3307,18 @@ mainEl.addEventListener('change', (e) => {
   }
   if (el.id === 'guide-voice-select') {
     appState.guide.voiceURI = el.value || 'auto';
+    return;
+  }
+  if (el.id === 'teheccut-voice-select') {
+    const uri = el.value || 'auto';
+    store.updateSettings({ teheccutVoiceURI: uri });
+    teheccutAlarm.testTone(store.state.settings.teheccutTone || 'cennet_davet', {
+      spokenWake: true,
+      scriptIndex: appState.teheccut.spokenWakeOffset,
+      voiceURI: uri,
+      preferRecorded: false
+    });
+    showToast('Konuşma sesi güncellendi ✓');
     return;
   }
   if (el.id === 'matrix-jump-date' && el.value) {
@@ -2237,7 +3343,21 @@ mainEl.addEventListener('change', (e) => {
   if (el.type === 'checkbox') {
     store.updateSettings({ [setting]: el.checked });
     if (setting === 'remindersEnabled') {
-      showToast(el.checked ? '🔔 Namaz hatırlatıcısı açıldı!' : '🔕 Namaz hatırlatıcısı kapatıldı.');
+      if (el.checked) {
+        requestReminderPermission().then((perm) => {
+          if (perm === 'granted' || perm === 'unsupported') {
+            showToast('🔔 Namaz hatırlatıcısı açıldı!');
+          } else {
+            store.updateSettings({ remindersEnabled: false });
+            showToast('Bildirim için tarayıcı izni gerekiyor.');
+          }
+        });
+      } else {
+        showToast('🔕 Namaz hatırlatıcısı kapatıldı.');
+      }
+    } else if (setting === 'prayerSoundAlert') {
+      if (el.checked) teheccutAlarm.playPhrase('mescid_can', 0.35);
+      showToast(el.checked ? '🔔 Vakit girince yumuşak sesli uyarı çalacak.' : 'Vakit sesli uyarısı kapatıldı.');
     } else if (setting === 'teheccutEnabled') {
       if (el.checked) {
         requestReminderPermission().then((perm) => {
@@ -2250,8 +3370,24 @@ mainEl.addEventListener('change', (e) => {
       } else {
         showToast('Teheccüt bildirimleri kapatıldı.');
       }
+    } else if (setting === 'teheccutSpokenWake') {
+      showToast(el.checked ? '🗣️ Sesli manevi uyandırma sözleri açıldı.' : 'Yalnızca melodi ile uyandırılacak.');
     } else if (setting === 'teheccutSleepReminder') {
       showToast(el.checked ? '🌙 Akşam niyet / erken uyku hatırlatması açıldı.' : 'Akşam niyet hatırlatması kapatıldı.');
+    } else if (setting === 'kuslukEnabled') {
+      if (el.checked) {
+        requestReminderPermission().then((perm) => {
+          showToast(
+            perm === 'granted'
+              ? '☀️ Kuşluk vakti bildirimleri açıldı!'
+              : 'Kuşluk hatırlatıcıları uygulama içi olarak aktif.'
+          );
+        });
+      } else {
+        showToast('Kuşluk bildirimleri kapatıldı.');
+      }
+    } else if (setting === 'kuslukSpokenWake') {
+      showToast(el.checked ? '🗣️ Sesli Kuşluk daveti sözleri açıldı.' : 'Yalnızca melodi ile hatırlatılacak.');
     } else if (setting === 'lockScreenBar') {
       if (el.checked) {
         requestReminderPermission().then(async (perm) => {
@@ -2308,29 +3444,66 @@ importInput.addEventListener('change', async (e) => {
   }
 });
 
+if (teheccutAudioInput) {
+  teheccutAudioInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const meta = await saveCustomTeheccutAudio(file);
+      store.updateSettings({ teheccutTone: 'custom' });
+      await teheccutAlarm.testTone('custom');
+      triggerHaptic(haptics, 14);
+      showToast(`🎵 "${meta.name}" alarm sesi olarak ayarlandı!`);
+    } catch (err) {
+      showToast(err?.message || 'Ses dosyası kaydedilemedi.');
+    }
+  });
+}
+
 // Store güncellendiğinde yeniden çiz, kilit çubuğunu senkronize et ve bulut aktifse kaydet
-store.subscribe((nextState) => {
+store.subscribe((nextState, meta = {}) => {
   render();
   if (nextState.settings.lockScreenBar) {
     updateLockScreenPrayerBar(nextState.settings, store.getSummary(), nextState);
   }
-  auth.scheduleCloudSave(nextState);
+  if (!meta.skipCloudSave) {
+    auth.scheduleCloudSave(nextState);
+  }
 });
 
 auth.subscribe(() => render());
 
+window.addEventListener('pagehide', () => auth.flushCloudSave());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    auth.flushCloudSave();
+  } else {
+    lastReminderCheckMin = new Date().getMinutes();
+    runMinuteReminderChecks();
+  }
+});
+window.addEventListener('focus', () => {
+  lastReminderCheckMin = new Date().getMinutes();
+  runMinuteReminderChecks();
+});
+
 // Auth & Bulut Senkronizasyon başlat
-auth.init((cloudData) => {
-  try {
-    store.importJSON(JSON.stringify({ data: cloudData }));
-    showToast('Bulut verileriniz yüklendi ☁️');
-  } catch {
-    // sessiz geç
+auth.init({
+  onCloudDataLoaded: (cloudData) => {
+    try {
+      store.replaceFromCloud(cloudData);
+      showToast('Bulut verileriniz yüklendi ☁️');
+    } catch {
+      // sessiz geç
+    }
+  },
+  onSessionChange: (user, opts) => {
+    store.switchProfile(user?.uid || null, opts);
   }
 });
 
-// Service Worker Kaydı (Çevrimdışı Çalışma)
-if ('serviceWorker' in navigator) {
+// Service Worker Kaydı (Web PWA çevrimdışı çalışma; Capacitor paketinde yerel www kullanılır)
+if ('serviceWorker' in navigator && !isCapacitorNative()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
@@ -2357,6 +3530,195 @@ if (urlTab === 'vakitler') {
   appState.tab = urlTab;
 }
 
+// Canlı Kıble Pusulası Sensörü
+function handleQiblaOrientation(event) {
+  if (!appState.qibla.active) return;
+  let heading = null;
+  if (typeof event.webkitCompassHeading === 'number' && Number.isFinite(event.webkitCompassHeading)) {
+    heading = event.webkitCompassHeading;
+  } else if (typeof event.alpha === 'number' && Number.isFinite(event.alpha)) {
+    heading = (360 - event.alpha) % 360;
+  }
+  if (!Number.isFinite(heading)) return;
+
+  appState.qibla.heading = heading;
+  const qibla = calculateQiblaBearing(store.state.settings.city, store.state.settings.customCoords);
+  const needleDeg = qibla.bearing - heading;
+  const normDiff = Math.abs(((needleDeg + 540) % 360) - 180);
+  const aligned = normDiff <= 6;
+
+  const ringEl = document.getElementById('qibla-ring');
+  const statusEl = document.getElementById('qibla-status');
+  if (ringEl) ringEl.style.transform = `rotate(${needleDeg.toFixed(1)}deg)`;
+  if (statusEl) {
+    statusEl.classList.toggle('aligned', aligned);
+    statusEl.textContent = aligned
+      ? '✨ Kıble Yönündesiniz!'
+      : `Kâbe için ${Math.round(normDiff)}° çevirin`;
+  }
+  if (aligned && !appState.qibla.alignedNotified) {
+    appState.qibla.alignedNotified = true;
+    triggerHaptic(store.state.settings.haptics, 22);
+  } else if (!aligned) {
+    appState.qibla.alignedNotified = false;
+  }
+}
+
+async function startQiblaCompass() {
+  try {
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function'
+    ) {
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Pusula için cihaz yönelim izni verilmedi.');
+        return;
+      }
+    }
+    if (typeof window.DeviceOrientationEvent === 'undefined') {
+      showToast('Bu cihazda pusula sensörü bulunamadı; açı bilgisini kullanabilirsiniz.');
+      return;
+    }
+    appState.qibla.active = true;
+    appState.qibla.status = 'Telefonu düz tutup yavaşça çevirin...';
+    window.addEventListener('deviceorientationabsolute', handleQiblaOrientation, true);
+    window.addEventListener('deviceorientation', handleQiblaOrientation, true);
+    render();
+    showToast('🧭 Canlı Kıble pusulası başlatıldı.');
+  } catch {
+    showToast('Pusula sensörü başlatılamadı.');
+  }
+}
+
+function stopQiblaCompass() {
+  appState.qibla.active = false;
+  appState.qibla.heading = null;
+  appState.qibla.alignedNotified = false;
+  window.removeEventListener('deviceorientationabsolute', handleQiblaOrientation, true);
+  window.removeEventListener('deviceorientation', handleQiblaOrientation, true);
+}
+
+// Haftalık İbadet Karnesi Paylaşılabilir PNG Kartı
+async function shareWeeklyReportPNG() {
+  const report = store.getWeeklyReport();
+  const summary = store.getSummary();
+  const W = 1080;
+  const H = 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createLinearGradient(0, 0, W * 0.4, H);
+  grad.addColorStop(0, '#071324');
+  grad.addColorStop(0.55, '#0f2744');
+  grad.addColorStop(1, '#103b3e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(240, 195, 94, 0.52)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(48, 48, W - 96, H - 96);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#F5CE73';
+  ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('İBADET TAKİP • HAFTALIK KARNE', W / 2, 120);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${report.gradeEmoji} ${report.gradeLabel} (${report.weeklyScore} Puan)`, W / 2, 198);
+
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = '800 84px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`%${report.prayerPct}`, W / 2, 330);
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.font = '600 26px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`Namaz İstikrarı (${report.totalPrayersDone}/${report.totalPrayersPossible} vakit • ${report.perfectDays7d} Tam Gün)`, W / 2, 382);
+
+  // 7 günlük sütun grafik
+  const baseX = 140;
+  const colW = (W - 280) / 7;
+  report.days.forEach((d, idx) => {
+    const cx = baseX + idx * colW + colW / 2;
+    const maxH = 210;
+    const fillH = Math.max(18, Math.round((d.pct / 100) * maxH));
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(cx - 22, 435, 44, maxH);
+    ctx.fillStyle = d.pct >= 100 ? '#F0C35E' : d.pct >= 80 ? '#10B981' : '#60A5FA';
+    ctx.fillRect(cx - 22, 435 + (maxH - fillH), 44, fillH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(d.shortLabel, cx, 685);
+  });
+
+  // 6 istatistik kartı (3x2)
+  const boxes = [
+    { lbl: 'TEHECCÜT', val: `${report.teheccutNights7d} Gece` },
+    { lbl: 'KUŞLUK (DUHÂ)', val: `${report.kuslukDays7d} Gün` },
+    { lbl: 'KILINAN KAZA', val: `${report.kazaPrayed7d} Vakit` },
+    { lbl: 'TUTULAN ORUÇ', val: `${report.fasts7d} Gün` },
+    { lbl: 'ÇEKİLEN ZİKİR', val: `${formatNumber(report.zikir7d)}` },
+    { lbl: 'AKTİF GÜN', val: `${report.activeDays7d} / 7` }
+  ];
+  boxes.forEach((b, i) => {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    const bx = 95 + col * 305;
+    const by = 740 + row * 170;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(bx, by, 280, 140);
+    ctx.strokeStyle = 'rgba(240,195,94,0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, 280, 140);
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = '800 38px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(b.val, bx + 140, by + 68);
+    ctx.fillStyle = 'rgba(255,255,255,0.74)';
+    ctx.font = '600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(b.lbl, bx + 140, by + 110);
+  });
+
+  ctx.fillStyle = 'rgba(255,255,255,0.84)';
+  ctx.font = 'italic 600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(report.encouragementMsg.slice(0, 76), W / 2, 1150);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${store.state.settings.city} • ${getHijriDate(new Date()).formatted}`, W / 2, 1235);
+
+  const blob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  if (!blob) return;
+  const filename = `ibadet-takip-haftalik-karne-${getTodayStr()}.png`;
+  if (canShareWallpaperFile(blob, filename)) {
+    try {
+      await navigator.share({
+        title: 'Haftalık İbadet Karnem',
+        files: [new File([blob], filename, { type: 'image/png' })]
+      });
+      return;
+    } catch {
+      // Paylaşım iptal edilirse indir
+    }
+  }
+  triggerBlobDownload(blob, filename);
+  showToast('📊 Haftalık ibadet karnesi PNG olarak indirildi ✓');
+}
+
+function openOnboardingModal() {
+  localStorage.setItem('ibadet_takip_onboarded_v1', '1');
+  openModal('Hızlı Kullanım Rehberi', renderOnboardingModal(), () => {
+    document.getElementById('btn-onboarding-city')?.addEventListener('click', () => {
+      closeModal();
+      openCityPicker();
+    });
+    document.getElementById('btn-onboarding-start')?.addEventListener('click', () => {
+      closeModal();
+    });
+  });
+}
+
 // İlk Başlatma
 render();
 
@@ -2367,4 +3729,9 @@ if (store.state.settings.lockScreenBar) {
 // İlk açılışta henüz şehir seçilmediyse otomatik konum algılamayı dene
 if (!store.state.settings.cityAutoDetected) {
   detectUserCity(true);
+}
+
+// İlk kullanımda karşılama rehberini göster
+if (!localStorage.getItem('ibadet_takip_onboarded_v1') && store.state.logs.length === 0) {
+  openOnboardingModal();
 }

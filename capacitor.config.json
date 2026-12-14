@@ -1,5 +1,5 @@
 {
-  "appId": "com.ibadettakip.app",
+  "appId": "com.elif.ibadettakibi",
   "appName": "İbadet Takip",
   "webDir": "www",
   "bundledWebRuntime": false,
@@ -7,11 +7,11 @@
     "androidScheme": "https"
   },
   "android": {
-    "backgroundColor": "#063826",
+    "backgroundColor": "#0E1C2C",
     "allowMixedContent": false
   },
   "ios": {
-    "backgroundColor": "#063826",
+    "backgroundColor": "#0E1C2C",
     "contentInset": "automatic",
     "preferredContentMode": "mobile"
   }

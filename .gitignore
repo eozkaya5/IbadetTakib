@@ -1,6 +1,8 @@
 node_modules/
+.netlify/
 /android/
 /ios/
 .DS_Store
 *.keystore
 *.jks
+*.rar

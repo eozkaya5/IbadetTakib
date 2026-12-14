@@ -374,3 +374,113 @@ export function getTahajjudInfo(
     countdownToImsakStr: formatSecHMS(diffToImsakSec)
   };
 }
+
+/**
+ * Kuşluk (Duhâ) ve İşrak vakitlerini (Güneş doğuşundan ~45 dk sonrası -> Öğle keraheti öncesi) hesaplar.
+ */
+export function getKuslukInfo(
+  now = new Date(),
+  cityName = 'İstanbul',
+  districtName = '',
+  customCoords = null,
+  wakeMode = 'optimal'
+) {
+  const nowMs = now.getTime();
+  const computeDay = (refDate) => {
+    const times = calculatePrayerTimes(refDate, cityName, customCoords);
+    const sunriseMs = dayFloatToMs(refDate, times[1].floatHour);
+    const ogleMs = dayFloatToMs(refDate, times[2].floatHour);
+    const israkStartMs = sunriseMs + 45 * 60000;
+    const kuslukEndMs = Math.max(israkStartMs + 30 * 60000, ogleMs - 45 * 60000);
+    const bestKuslukMs = Math.round(israkStartMs + (kuslukEndMs - israkStartMs) * 0.42);
+    return { sunriseMs, ogleMs, israkStartMs, kuslukEndMs, bestKuslukMs };
+  };
+
+  let dayData = computeDay(now);
+  if (nowMs >= dayData.kuslukEndMs) {
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    dayData = computeDay(tomorrow);
+  }
+
+  const { sunriseMs, ogleMs, israkStartMs, kuslukEndMs, bestKuslukMs } = dayData;
+
+  let targetWakeMs = bestKuslukMs;
+  if (wakeMode === 'israk') {
+    targetWakeMs = israkStartMs;
+  } else if (wakeMode === '30') {
+    targetWakeMs = Math.min(kuslukEndMs - 15 * 60000, israkStartMs + 30 * 60000);
+  } else if (wakeMode === '60') {
+    targetWakeMs = Math.max(israkStartMs, ogleMs - 60 * 60000);
+  }
+
+  const isInKusluk = nowMs >= israkStartMs && nowMs < kuslukEndMs;
+  const isWakeWindow = nowMs >= targetWakeMs && nowMs < kuslukEndMs;
+
+  const diffToWakeSec = Math.max(0, Math.round((targetWakeMs - nowMs) / 1000));
+  const diffToEndSec = Math.max(0, Math.round((kuslukEndMs - nowMs) / 1000));
+
+  const baseCity = getCityByName(cityName).name;
+  const cleanDist = (districtName || '').trim();
+  const displayLocation = cleanDist && cleanDist.toLowerCase() !== baseCity.toLowerCase()
+    ? `${baseCity} / ${cleanDist}`
+    : baseCity;
+
+  return {
+    locationLabel: displayLocation,
+    wakeMode,
+    sunriseMs,
+    sunriseStr: formatMsHHMM(sunriseMs),
+    israkStartMs,
+    israkStartStr: formatMsHHMM(israkStartMs),
+    bestKuslukMs,
+    bestKuslukStr: formatMsHHMM(bestKuslukMs),
+    kuslukEndMs,
+    kuslukEndStr: formatMsHHMM(kuslukEndMs),
+    ogleMs,
+    ogleStr: formatMsHHMM(ogleMs),
+    targetWakeMs,
+    targetWakeStr: formatMsHHMM(targetWakeMs),
+    targetWakeDate: new Date(targetWakeMs),
+    kuslukDurationMin: Math.max(1, Math.round((kuslukEndMs - israkStartMs) / 60000)),
+    isInKusluk,
+    isWakeWindow,
+    diffToWakeSec,
+    diffToEndSec,
+    minutesToWake: Math.ceil(diffToWakeSec / 60),
+    minutesToEnd: Math.ceil(diffToEndSec / 60),
+    countdownToWakeStr: formatSecHMS(diffToWakeSec),
+    countdownToEndStr: formatSecHMS(diffToEndSec)
+  };
+}
+
+/**
+ * Seçili şehir veya GPS koordinatına göre Kâbe (Kıble) yön açısını (0-360° saat yönünde kuzeyden) hesaplar.
+ */
+export function calculateQiblaBearing(cityName = 'İstanbul', customCoords = null) {
+  const base = getCityByName(cityName);
+  const latDeg = Number.isFinite(customCoords?.lat) ? customCoords.lat : base.lat;
+  const lngDeg = Number.isFinite(customCoords?.lng) ? customCoords.lng : base.lng;
+
+  const kaabaLat = 21.422487 * D2R;
+  const kaabaLng = 39.826206 * D2R;
+  const phi = latDeg * D2R;
+  const dLambda = kaabaLng - lngDeg * D2R;
+
+  const y = Math.sin(dLambda) * Math.cos(kaabaLat);
+  const x = Math.cos(phi) * Math.sin(kaabaLat) - Math.sin(phi) * Math.cos(kaabaLat) * Math.cos(dLambda);
+  const deg = ((Math.atan2(y, x) * R2D) % 360 + 360) % 360;
+  const bearing = Math.round(deg);
+
+  const dirs = ['Kuzey', 'Kuzeydoğu', 'Doğu', 'Güneydoğu', 'Güney', 'Güneybatı', 'Batı', 'Kuzeybatı'];
+  const cardinalTR = dirs[Math.round(deg / 45) % 8];
+
+  return {
+    bearing,
+    exactBearing: deg,
+    cardinalTR,
+    lat: latDeg,
+    lng: lngDeg,
+    cityLabel: base.name
+  };
+}

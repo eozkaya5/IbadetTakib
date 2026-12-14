@@ -1,0 +1,17 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.elif.ibadettakibi",
+      "sha256_cert_fingerprints": [
+        "E9:0F:0B:80:9C:33:37:1B:76:B6:6C:DA:62:C3:BD:77:41:A7:C0:4F:F1:78:62:D4:26:D3:79:BE:E9:BB:1D:D9",
+        "F2:C7:60:10:D3:CC:11:B7:44:CB:C9:D0:05:53:DE:3A:F8:5A:D2:4C:E1:4E:55:39:0A:58:BE:5D:90:67:3B:38",
+        "32:26:EB:F7:A6:87:59:63:99:72:35:C2:32:E2:94:C4:1C:60:67:9C:18:6F:4A:8C:B7:23:51:12:2B:F7:F4:A6",
+        "CA:81:2A:2B:9F:5C:BB:09:F2:A6:77:5B:21:9D:67:D7:46:6E:80:CA:0A:45:F3:D1:44:C6:FA:9B:D4:FC:D1:42",
+        "6E:68:50:FC:0D:C2:A3:D4:D0:7A:46:45:57:02:4C:38:9C:5C:BB:37:F8:6E:17:C6:09:F5:FB:DF:40:82:B3:AA",
+        "4C:49:8E:D5:93:66:5A:81:AD:12:BA:E9:4A:FF:1C:05:38:B8:5D:25:AE:E6:4E:42:F5:8C:D7:2A:63:D6:39:4D"
+      ]
+    }
+  }
+]

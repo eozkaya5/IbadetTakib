@@ -6,12 +6,12 @@ import { formatDurationTR } from './reminders.js';
 import { formatNumber, getTodayStr, DAYS_SHORT_TR } from './utils.js';
 
 export const WALLPAPER_THEMES = [
-  { id: 'navy', label: 'Lacivert Gece', c1: '#07111e', c2: '#132f4c', c3: '#0d3b38' },
-  { id: 'nature', label: 'Mavi Kıyı', c1: '#0284c7', c2: '#0ea5e9', c3: '#065f46' },
-  { id: 'sunset', label: 'Akşam Kızılı', c1: '#1e1b4b', c2: '#7c2d12', c3: '#b45309' },
-  { id: 'emerald', label: 'Zümrüt Huzur', c1: '#042f2e', c2: '#065f46', c3: '#0f766e' },
+  { id: 'navy', label: 'Lacivert Gece', c1: '#040b18', c2: '#0b203f', c3: '#102e54' },
+  { id: 'nature', label: 'Mavi Kıyı', c1: '#071d36', c2: '#0c4a6e', c3: '#065f46' },
+  { id: 'sunset', label: 'Akşam Kızılı', c1: '#151336', c2: '#5c2116', c3: '#9a4312' },
+  { id: 'emerald', label: 'Zümrüt Huzur', c1: '#041f24', c2: '#064e3b', c3: '#0f766e' },
   { id: 'kaaba', label: 'Siyah & Altın', c1: '#050507', c2: '#14131a', c3: '#3f2e12' },
-  { id: 'seher', label: 'Seher Yıldızı', c1: '#090d1f', c2: '#1e1b4b', c3: '#312e81' }
+  { id: 'seher', label: 'Seher Yıldızı', c1: '#060a1c', c2: '#181a4a', c3: '#2b2870' }
 ];
 
 export const CLOCK_STYLES = [
@@ -250,6 +250,139 @@ export function buildWidgetSnapshot({ state, settings, summary, config, now = ne
   };
 }
 
+// Yıldız koordinatları (yüzde olarak: x%, y%, yarıçap, parlaklık, 4-köşe ışıltı mı)
+const LOCK_STARS = (() => {
+  const arr = [];
+  for (let i = 0; i < 88; i++) {
+    // Deterministik altın oran dağılımı — tüm lacivert gökyüzüne dengeli küçük yıldızlar
+    const x = ((i * 37.618 + 11) % 94) + 3;
+    const y = ((i * 29.417 + 7) % 92) + 3;
+    const r = i % 9 === 0 ? 1.85 : i % 3 === 0 ? 1.3 : 0.85;
+    const op = i % 5 === 0 ? 0.92 : i % 2 === 0 ? 0.65 : 0.42;
+    const sparkle = i % 13 === 0;
+    arr.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), r, op, sparkle });
+  }
+  return arr;
+})();
+
+/**
+ * Stüdyo önizlemesi, Canlı Bekleme Ekranı ve 1170×2532 PNG için
+ * lacivert gece gökyüzü, küçük yıldızlar ve zarif hilal arka planı üretir.
+ */
+export function renderLockBackdropSVG(theme, { widthAttr = '', heightAttr = '' } = {}) {
+  const t = theme || WALLPAPER_THEMES[0];
+  const starsSvg = LOCK_STARS.map((st) => {
+    const cx = (st.x * 3.9).toFixed(1);
+    const cy = (st.y * 8.44).toFixed(1);
+    if (st.sparkle) {
+      const s = st.r * 3.1;
+      return `<path d="M ${cx} ${Number(cy) - s} L ${Number(cx) + 1.0} ${Number(cy) - 1.0} L ${Number(cx) + s} ${cy} L ${Number(cx) + 1.0} ${Number(cy) + 1.0} L ${cx} ${Number(cy) + s} L ${Number(cx) - 1.0} ${Number(cy) + 1.0} L ${Number(cx) - s} ${cy} L ${Number(cx) - 1.0} ${Number(cy) - 1.0} Z" fill="#fef3c7" opacity="${st.op}" />`;
+    }
+    return `<circle cx="${cx}" cy="${cy}" r="${st.r}" fill="#f8fafc" opacity="${st.op}" />`;
+  }).join('');
+
+  const sizeAttrs = widthAttr && heightAttr ? `width="${widthAttr}" height="${heightAttr}"` : '';
+
+  return `
+    <svg xmlns="http://www.w3.org/2000/svg" ${sizeAttrs} class="lock-bg-svg" viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="lockSkyGrad" x1="0" y1="0" x2="0.25" y2="1">
+          <stop offset="0%" stop-color="${t.c1}" />
+          <stop offset="56%" stop-color="${t.c2}" />
+          <stop offset="100%" stop-color="${t.c3}" />
+        </linearGradient>
+        <radialGradient id="skyAura" cx="78%" cy="14%" r="48%">
+          <stop offset="0%" stop-color="#fde68a" stop-opacity="0.16" />
+          <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.06" />
+          <stop offset="100%" stop-color="#040b18" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+
+      <!-- Lacivert Gece Gökyüzü -->
+      <rect width="390" height="844" fill="url(#lockSkyGrad)" />
+      <rect width="390" height="844" fill="url(#skyAura)" />
+
+      <!-- Küçük Yıldızlar -->
+      <g>${starsSvg}</g>
+
+      <!-- Zarif Hilal -->
+      <path d="M 328 96 A 18 18 0 1 0 346 118 A 14.5 14.5 0 1 1 328 96 Z" fill="#fde68a" opacity="0.9" />
+    </svg>
+  `;
+}
+
+async function drawSvgBackdropToCanvas(ctx, W, H, t) {
+  const svgMarkup = renderLockBackdropSVG(t, { widthAttr: W, heightAttr: H }).trim();
+  const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = url;
+    });
+    ctx.drawImage(img, 0, 0, W, H);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function drawMosqueStarryCanvas(ctx, W, H, t) {
+  const grad = ctx.createLinearGradient(0, 0, W * 0.25, H);
+  grad.addColorStop(0, t.c1);
+  grad.addColorStop(0.55, t.c2);
+  grad.addColorStop(1, t.c3);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  const sx = W / 390;
+  const sy = H / 844;
+  ctx.save();
+  for (const st of LOCK_STARS) {
+    const cx = st.x * 3.9 * sx;
+    const cy = st.y * 8.44 * sy;
+    ctx.globalAlpha = st.op;
+    if (st.sparkle) {
+      const sp = st.r * 3.2 * sx;
+      const w = 1.1 * sx;
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - sp);
+      ctx.lineTo(cx + w, cy - w);
+      ctx.lineTo(cx + sp, cy);
+      ctx.lineTo(cx + w, cy + w);
+      ctx.lineTo(cx, cy + sp);
+      ctx.lineTo(cx - w, cy + w);
+      ctx.lineTo(cx - sp, cy);
+      ctx.lineTo(cx - w, cy - w);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(cx, cy, st.r * sx, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Hilal (sağ üst)
+  ctx.save();
+  ctx.fillStyle = 'rgba(253, 230, 138, 0.90)';
+  ctx.beginPath();
+  ctx.arc(326 * sx, 110 * sy, 20 * sx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = t.c1;
+  ctx.beginPath();
+  ctx.arc(333 * sx, 105 * sy, 16 * sx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawRoundRect(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -318,23 +451,10 @@ export async function generateLockScreenWallpaper({
 
   if (!customImageUrl) {
     const t = WALLPAPER_THEMES.find((x) => x.id === mergedCfg.themeId) || WALLPAPER_THEMES[0];
-    const grad = ctx.createLinearGradient(0, 0, W * 0.4, H);
-    grad.addColorStop(0, t.c1);
-    grad.addColorStop(0.55, t.c2);
-    grad.addColorStop(1, t.c3);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    ctx.save();
-    ctx.strokeStyle = 'rgba(240, 195, 94, 0.14)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(W * 0.85, H * 0.14, 240, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(W * 0.15, H * 0.86, 290, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    const ok = await drawSvgBackdropToCanvas(ctx, W, H, t);
+    if (!ok) {
+      drawMosqueStarryCanvas(ctx, W, H, t);
+    }
   }
 
   // İsteğe bağlı gömülü saat & üst satır (normalde sistem saatine yer bırakılır, embedClock açıksa basılır)

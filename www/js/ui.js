@@ -19,33 +19,92 @@ import {
   estimateFinishDate,
   computeStreak,
   escapeHTML,
-  isStandaloneMode
+  isStandaloneMode,
+  isCapacitorNative
 } from './utils.js';
-import { TURKEY_CITIES, getNextPrayerCountdown, getTahajjudInfo } from './prayerTimes.js';
+import { TURKEY_CITIES, getNextPrayerCountdown, getTahajjudInfo, getKuslukInfo, calculateQiblaBearing } from './prayerTimes.js';
+import { DASHBOARD_CARDS, mergeDashboardLayout } from './store.js';
 import { GUIDE_PRAYERS, RECITERS, renderPostureSVG, hocaVoice } from './prayerGuide.js';
 import { getActiveSweetReminder, formatDurationTR } from './reminders.js';
 import {
   TEHECCUT_WAKE_MODES,
   TEHECCUT_TONES,
   TEHECCUT_SERIES_TARGETS,
+  TEHECCUT_WAKE_HEART_MESSAGE,
+  normalizeTeheccutTone,
+  getTeheccutHeartMessage,
+  getTeheccutSpokenScript,
+  getCustomTeheccutAudioMeta,
+  getCustomSpokenWakeMeta,
+  teheccutAlarm,
   getTahajjudInspiration,
   buildTeheccutNotification,
   buildWeeklySeriesMotivation
 } from './teheccut.js';
+import {
+  KUSLUK_WAKE_MODES,
+  KUSLUK_TONES,
+  KUSLUK_SERIES_TARGETS,
+  getKuslukInspiration,
+  getKuslukSpokenScript,
+  buildKuslukNotification
+} from './kusluk.js';
 import {
   WALLPAPER_THEMES,
   CLOCK_STYLES,
   INLINE_MODES,
   WIDGET_CATALOG,
   mergeWidgetConfig,
-  buildWidgetSnapshot
+  buildWidgetSnapshot,
+  renderLockBackdropSVG
 } from './widgetStudio.js';
 import {
   getHijriDate,
   getSunnahFastBadge,
   getUpcomingHolyDays,
-  getQuoteForIndex
+  getQuoteForIndex,
+  ESMAUL_HUSNA,
+  getEsmaOfDay
 } from './islamic.js';
+import {
+  HUZUR_MOODS,
+  HUZUR_SURAHS,
+  HUZUR_STORIES,
+  COMMUNITY_DUAS,
+  NATURE_SOUNDS,
+  JUZ_CATALOG,
+  getJuzMeta,
+  getMoodById,
+  getDailyHuzurFlow
+} from './huzur.js';
+import {
+  ILAHI_COLLECTIONS,
+  formatTrackDuration,
+  formatTrackSizeMB
+} from './ilahi.js';
+
+function formatAudioClock(sec = 0) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function renderNatureBackdropSVG(theme = 'forest') {
+  const starOpacity = theme === 'stars' ? '0.85' : '0.42';
+  const hillColor = theme === 'dawn' ? '#F4CC6E' : theme === 'lake' ? '#6AD4E8' : '#63D2B4';
+  return `
+    <svg class="huzur-nature-svg" viewBox="0 0 360 150" preserveAspectRatio="none" aria-hidden="true">
+      <g fill="#FFFFFF" opacity="${starOpacity}">
+        <circle cx="38" cy="24" r="1.4"/><circle cx="94" cy="18" r="1.1"/><circle cx="145" cy="30" r="1.6"/>
+        <circle cx="210" cy="16" r="1.2"/><circle cx="268" cy="28" r="1.5"/><circle cx="322" cy="20" r="1.3"/>
+      </g>
+      <circle cx="305" cy="36" r="14" fill="${hillColor}" opacity="0.18"/>
+      <path d="M0 120 Q90 88 180 112 T360 102 L360 150 L0 150 Z" fill="${hillColor}" opacity="0.11"/>
+      <path d="M0 134 Q115 110 230 128 T360 122 L360 150 L0 150 Z" fill="${hillColor}" opacity="0.16"/>
+    </svg>
+  `;
+}
 
 function renderProgressRing(percent) {
   const clamped = Math.max(0, Math.min(100, percent || 0));
@@ -69,8 +128,10 @@ function renderProgressRing(percent) {
 
 function renderVakitBanner(settings) {
   const info = getNextPrayerCountdown(new Date(), settings.city, settings.district, settings.customCoords);
-  const remindersEnabled = settings.remindersEnabled;
-  const notifGranted = 'Notification' in window && Notification.permission === 'granted';
+  const remindersEnabled = Boolean(settings.remindersEnabled);
+  const hasNotifApi = 'Notification' in window;
+  const notifGranted = isCapacitorNative() || !hasNotifApi || Notification.permission === 'granted';
+  const isBellOn = remindersEnabled && notifGranted;
   const strip = info.times
     .map((t) => {
       const isActive = t.key === info.current.key;
@@ -91,8 +152,8 @@ function renderVakitBanner(settings) {
           <div id="live-countdown" class="vakit-countdown">${info.countdownStr}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-          <button class="vakit-bell-btn ${remindersEnabled && notifGranted ? 'active' : ''}" data-action="enable-reminders" title="Namaz Vakti Bildirimleri" type="button">
-            ${remindersEnabled && notifGranted ? '🔔 Açık' : (remindersEnabled ? '🔔 Aç' : '🔕 Kapalı')}
+          <button class="vakit-bell-btn ${isBellOn ? 'active' : ''}" data-action="enable-reminders" title="Namaz Vakti Bildirimleri" type="button">
+            ${isBellOn ? '🔔 Açık' : '🔕 Kapalı'}
           </button>
           <button class="vakit-city-btn" data-action="open-city-picker" type="button">${escapeHTML(info.locationLabel)} ▾</button>
         </div>
@@ -164,7 +225,57 @@ function renderYasinCard(state) {
 }
 
 // 1. ÖZET (DASHBOARD)
-export function renderDashboard(state, summary, { showInstallBanner, quoteOffset, dashboardDate, activeStamp }) {
+/** Computes display title, Arabic text, phase progress, and ratio for the active zikir. */
+function getZikirDisplayState(state, allZikirs = []) {
+  if (!allZikirs || !allZikirs.length) return null;
+  const activeId = state.zikir?.activeId || 'tesbihat';
+  const active = allZikirs.find((z) => z.id === activeId) || allZikirs[0];
+  const count = state.zikir?.counts?.[active.id] || 0;
+  const target = active.target || 33;
+  const today = getTodayStr();
+  const todayTotal = state.zikir?.dailyTotals?.[today] || 0;
+
+  let displayTitle = active.title;
+  let displayArabic = active.arabic;
+  let phaseProgress = count % target;
+  if (count > 0 && phaseProgress === 0) phaseProgress = target;
+  let subInfo = `Hedef: ${target} • Tamamlanan tur: ${Math.floor(count / target)}`;
+
+  if (active.isTesbihat) {
+    const stepIn99 = count % 99;
+    if (count > 0 && stepIn99 === 0) {
+      displayTitle = 'Tesbihat Tamamlandı ✓';
+      displayArabic = 'لَا إِلٰهَ إِلَّا اللّٰهُ وَحْدَهُ لَا شَرِيكَ لَهُ';
+      subInfo = `33×3 tamamlandı (Tur: ${Math.floor(count / 99)})`;
+    } else if (stepIn99 < 33) {
+      displayTitle = '1/3 • Sübhanallah';
+      displayArabic = 'سُبْحَانَ اللّٰهِ';
+      subInfo = `Sübhanallah: ${stepIn99} / 33`;
+    } else if (stepIn99 < 66) {
+      displayTitle = '2/3 • Elhamdülillah';
+      displayArabic = 'اَلْحَمْدُ لِلّٰهِ';
+      subInfo = `Elhamdülillah: ${stepIn99 - 33} / 33`;
+    } else {
+      displayTitle = '3/3 • Allahu Ekber';
+      displayArabic = 'اَللّٰهُ اَكْبَرُ';
+      subInfo = `Allahu Ekber: ${stepIn99 - 66} / 33`;
+    }
+  }
+
+  return {
+    active,
+    count,
+    target,
+    todayTotal,
+    displayTitle,
+    displayArabic,
+    phaseProgress,
+    subInfo,
+    ratio: Math.min(1, phaseProgress / target)
+  };
+}
+
+export function renderDashboard(state, summary, { showInstallBanner, quoteOffset, dashboardDate, activeStamp, dashboardEdit = false, allZikirs = [] }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
   const today = getTodayStr();
   const viewDate = dashboardDate || today;
@@ -210,51 +321,19 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
     })
     .join('');
 
-  return `
-    ${
-      showInstallBanner && !isStandaloneMode()
-        ? `
-      <div class="install-banner">
-        <div class="install-banner-text">
-          <strong>Telefona Uygulama Olarak Kur</strong>
-          <span>Android &amp; iOS ana ekranına ekle, internetsiz kullan.</span>
-        </div>
-        <button class="btn btn-gold btn-sm" data-action="trigger-install" type="button">Kur</button>
-      </div>`
-        : ''
-    }
-
-    ${renderVakitBanner(state.settings)}
-
-    ${(() => {
-      if (!state.settings.remindersEnabled) return '';
-      const rem = getActiveSweetReminder(state.settings.city, Number(state.settings.reminderMinutes) || 15);
-      if (!rem) return '';
-      return `
-      <section class="sweet-reminder-card">
-        <div class="sweet-reminder-top">
-          <div class="sweet-reminder-title">${rem.icon} ${escapeHTML(rem.title)}</div>
-          <span class="badge badge-gold">${rem.vakitTime}</span>
-        </div>
-        <p class="sweet-reminder-msg">${escapeHTML(rem.message)}</p>
-        <div class="btn-row">
-          <button class="btn btn-primary btn-sm" data-action="open-hoca-for-prayer" data-key="${rem.prayerKey}" type="button">🕌 Hoca ile Kıl</button>
-          <button class="btn btn-soft btn-sm" data-action="quick-mark-prayer-done" data-key="${rem.prayerKey}" type="button">✓ Kıldım</button>
-        </div>
-      </section>`;
-    })()}
-
-    ${(() => {
+  const cardRenderers = {
+    vakit_banner: () => renderVakitBanner(state.settings),
+    teheccut: () => {
       const s = state.settings;
       const tInfo = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
       const weekRows = (summary.teheccutWeekDays || [])
         .map((d) => {
           const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
           return `
-            <div class="${cls}" title="${d.iso}">
+            <button class="${cls}" data-action="toggle-teheccut-day" data-date="${d.iso}" title="${d.iso} — İşaretlemek için dokun" type="button">
               <span class="teheccut-day-lbl">${d.shortLabel}</span>
               <span class="teheccut-day-icon">${d.done ? '🌙' : (d.isToday ? '•' : '·')}</span>
-            </div>
+            </button>
           `;
         })
         .join('');
@@ -281,6 +360,9 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         </div>
 
         <div class="teheccut-week-strip">${weekRows}</div>
+        <div style="font-size:0.68rem;color:rgba(255,255,255,0.68);text-align:center;margin-bottom:8px;">
+          💡 Güne dokunarak tek tıkla kılındı / geri al yapabilirsiniz
+        </div>
 
         <div class="progress-bar-track" style="height:6px;background:rgba(255,255,255,0.12);margin-bottom:6px;">
           <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
@@ -299,15 +381,75 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         }
 
         <div class="btn-row">
-          <button class="btn btn-gold btn-sm" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât Kıldım</button>
-          <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="open-teheccut" type="button">📊 Seri Detayına Git →</button>
+          <button class="btn ${summary.teheccutDoneTonight ? 'btn-soft' : 'btn-gold'} btn-sm" style="${summary.teheccutDoneTonight ? 'background:rgba(16,185,129,0.22);color:#a7f3d0;border-color:rgba(16,185,129,0.45);' : ''}" data-action="toggle-teheccut-day" data-date="${getTodayStr()}" type="button">
+            ${summary.teheccutDoneTonight ? '✓ Bu Gece Kılındı' : '✓ Bu Gece Kıldım (+2)'}
+          </button>
+          <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="start-teheccut-nightstand" type="button">🌙 Başucu Alarmı</button>
+          <button class="btn btn-subtle btn-sm" style="background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.86);border-color:rgba(255,255,255,0.16);" data-action="open-teheccut" type="button">Detay →</button>
         </div>
       </section>`;
-    })()}
+    },
+    kusluk: () => {
+      const s = state.settings;
+      const kInfo = getKuslukInfo(new Date(), s.city, s.district, s.customCoords, s.kuslukWakeMode || 'optimal');
+      const weekRows = (summary.kuslukWeekDays || [])
+        .map((d) => {
+          const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
+          return `
+            <button class="${cls}" data-action="toggle-kusluk-day" data-date="${d.iso}" title="${d.iso} — İşaretlemek için dokun" type="button">
+              <span class="teheccut-day-lbl">${d.shortLabel}</span>
+              <span class="teheccut-day-icon">${d.done ? '☀️' : (d.isToday ? '•' : '·')}</span>
+            </button>
+          `;
+        })
+        .join('');
 
-    ${(() => {
+      const seriesTarget = summary.kuslukSeriesTarget || 7;
+      const seriesProg = summary.kuslukSeriesProgress || 0;
+      const seriesPct = summary.kuslukSeriesPct || 0;
+      const statusHeadline = summary.kuslukDoneToday
+        ? `✓ Bugün kılındı • 🔥 ${summary.kuslukStreak} gün seri`
+        : (kInfo.isInKusluk
+            ? `☀️ Şu An Kuşluk Vakti! Bitiş ${kInfo.kuslukEndStr}`
+            : `⏰ İşrak ${kInfo.israkStartStr} • Kuşluk ${kInfo.targetWakeStr}`);
+
+      return `
+      <section class="teheccut-dash-card kusluk-dash-card">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div style="font-size:0.7rem;font-weight:750;color:#F5CE73;text-transform:uppercase;letter-spacing:0.04em;">
+              ☀️ KUŞLUK (DUHÂ) SERİSİ &amp; HAFTALIK TAKİP
+            </div>
+            <div style="font-size:0.95rem;font-weight:800;margin-top:2px;">${statusHeadline}</div>
+          </div>
+          <span class="badge badge-gold" style="flex-shrink:0;">🔥 ${seriesProg}/${seriesTarget} Seri</span>
+        </div>
+
+        <div class="teheccut-week-strip">${weekRows}</div>
+
+        <div class="progress-bar-track" style="height:6px;background:rgba(255,255,255,0.12);margin-bottom:6px;">
+          <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:0.7rem;color:rgba(255,255,255,0.78);margin-bottom:10px;">
+          <span>Bu hafta: ${summary.kuslukThisWeek}/7 gün • ${summary.kuslukThisWeekRakats || 0} rekât (${summary.kuslukTier})</span>
+          <span>En iyi: ${summary.kuslukBestStreak} gün</span>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn ${summary.kuslukDoneToday ? 'btn-soft' : 'btn-gold'} btn-sm" style="${summary.kuslukDoneToday ? 'background:rgba(16,185,129,0.22);color:#a7f3d0;border-color:rgba(16,185,129,0.45);' : ''}" data-action="toggle-kusluk-day" data-date="${getTodayStr()}" type="button">
+            ${summary.kuslukDoneToday ? '✓ Bugün Kılındı' : '✓ Bugün Kıldım (+2)'}
+          </button>
+          <button class="btn btn-subtle btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);" data-action="open-kusluk" type="button">☀️ Kuşluk Detayı →</button>
+        </div>
+      </section>`;
+    },
+    holy_day: () => {
       const nextHoly = getUpcomingHolyDays(new Date())[0];
-      if (!nextHoly) return '';
+      if (!nextHoly) {
+        return dashboardEdit
+          ? `<section class="card" style="padding:12px 15px;"><div class="card-subtitle">Yaklaşan mübarek gün bulunmuyor.</div></section>`
+          : '';
+      }
       const iso = formatDateISO(nextHoly.gregorianDate);
       const badgeTxt = nextHoly.daysLeft === 0 ? 'Bugün!' : `${nextHoly.daysLeft} gün kaldı`;
       return `
@@ -324,16 +466,107 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
           </div>
         </div>
       </section>`;
-    })()}
-
+    },
+    quote: () => `
     <section class="quote-card">
       <p class="quote-text">“${escapeHTML(quote.text)}”</p>
       <div class="quote-footer">
         <span class="quote-source">— ${escapeHTML(quote.source)}</span>
         <button class="btn btn-subtle btn-sm" data-action="next-quote" type="button">Değiştir ↻</button>
       </div>
-    </section>
+    </section>`,
+    ruh_hali: () => {
+      const huzurState = state.huzur || {};
+      const mood = getMoodById(huzurState.selectedMood || 'sukunet');
+      const verse = mood.verses[0];
+      const recSurah = HUZUR_SURAHS.find((s) => s.id === mood.recommendedSurahId) || HUZUR_SURAHS[0];
+      const recZikir = allZikirs.find((z) => z.id === mood.recommendedZikirId) || allZikirs[0];
+      const isBookmarked = (huzurState.bookmarks || []).some((b) => b.id === `verse:${verse.id}`);
+      const moodChips = HUZUR_MOODS.map(
+        (m) => `
+          <button class="ruh-mood-pill ${m.id === mood.id ? 'active' : ''}" data-action="set-huzur-mood" data-id="${m.id}" type="button">
+            <span>${m.icon}</span>
+            <span>${escapeHTML(m.shortLabel)}</span>
+          </button>`
+      ).join('');
 
+      return `
+      <section class="card ruh-dash-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">🌿 Ruh Haline Göre Huzur</h2>
+            <p class="card-subtitle">Şu anki hissine göre ayet, dua &amp; kısa adım</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" data-action="open-hatim-subtab" data-subtab="ruh" data-huzur-sub="kesfet" type="button">Tümü →</button>
+        </div>
+
+        <div class="ruh-mood-strip" role="tablist" aria-label="Ruh hali seçimi">
+          ${moodChips}
+        </div>
+
+        <div class="ruh-dash-stage" style="background:${mood.gradient};">
+          <div class="ruh-stage-top">
+            <span class="ruh-stage-badge">${mood.icon} ${escapeHTML(mood.title)}</span>
+            <button
+              class="ruh-bookmark-btn ${isBookmarked ? 'saved' : ''}"
+              data-action="toggle-huzur-bookmark"
+              data-bm-id="verse:${escapeHTML(verse.id)}"
+              data-bm-kind="ayet"
+              data-bm-title="${escapeHTML(verse.ref)}"
+              data-bm-sub="${escapeHTML(verse.tr)}"
+              data-bm-mood="${mood.id}"
+              type="button"
+              title="Yer imine ekle"
+            >${isBookmarked ? '★ Kayıtlı' : '☆ Kaydet'}</button>
+          </div>
+
+          <div class="ruh-arabic">${escapeHTML(verse.ar)}</div>
+          <p class="ruh-tr">“${escapeHTML(verse.tr)}”</p>
+          <div class="ruh-ref">— ${escapeHTML(verse.ref)}</div>
+
+          <div class="ruh-mini-dua">
+            <span class="ruh-mini-dua-lbl">🤲 ${escapeHTML(mood.dua.title)}:</span>
+            <span>${escapeHTML(mood.dua.tr)}</span>
+          </div>
+
+          <div class="ruh-step-tip">
+            <span>💡 <strong>1 Dakikalık Adım:</strong> ${escapeHTML(mood.dailyStep)}</span>
+          </div>
+
+          <div class="ruh-stage-actions">
+            <button
+              class="ruh-action-btn primary"
+              data-action="open-hatim-subtab"
+              data-subtab="ruh"
+              data-huzur-sub="kuran"
+              data-surah="${recSurah.id}"
+              type="button"
+            >🔊 ${escapeHTML(recSurah.name)}</button>
+            <button
+              class="ruh-action-btn"
+              data-action="open-mood-zikir"
+              data-id="${recZikir ? recZikir.id : 'tesbihat'}"
+              type="button"
+            >📿 ${escapeHTML(recZikir ? recZikir.title : 'Zikirmatik')}</button>
+            <button
+              class="ruh-action-btn"
+              data-action="open-hatim-subtab"
+              data-subtab="ruh"
+              data-huzur-sub="ilahi"
+              type="button"
+            >🎵 İlahiler</button>
+            <button
+              class="ruh-action-btn"
+              data-action="open-hatim-subtab"
+              data-subtab="ruh"
+              data-huzur-sub="dua"
+              type="button"
+            >🤲 Duahane</button>
+          </div>
+        </div>
+      </section>`;
+    },
+    daily_prayers: () => `
     <section class="card">
       <div class="card-header">
         <div>
@@ -366,10 +599,9 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
       <button class="btn btn-primary btn-block" style="margin-top:8px;" data-action="open-hoca-guide" type="button">
         🕌 Hoca Eşliğinde Namaz Kıl
       </button>
-    </section>
-
-    ${renderYasinCard(state)}
-
+    </section>`,
+    yasin: () => renderYasinCard(state),
+    hero_stats: () => `
     <section class="hero-card">
       <div class="hero-top">
         <div>
@@ -400,33 +632,57 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
           <div class="hero-stat-lbl">Bugün Zikir</div>
         </div>
       </div>
-    </section>
-
+    </section>`,
+    kaza_goal: () => `
     <section class="card">
       <div class="card-header">
         <div>
           <h2 class="card-title">Günlük Kaza Hedefi</h2>
           <p class="card-subtitle">Bugün ${summary.todayKazaCount} / ${state.settings.dailyKazaGoal} vakit kaza kılındı</p>
         </div>
-        <span class="badge badge-green">%${goalPct}</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="badge badge-green">%${goalPct}</span>
+          <button class="btn btn-subtle btn-sm" data-action="open-kaza-tab" type="button">Aç →</button>
+        </div>
       </div>
       <div class="progress-bar-track" style="margin-bottom:10px;">
         <div class="progress-bar-fill" style="width:${goalPct}%"></div>
       </div>
-      <p class="card-subtitle" style="margin-bottom:12px;">
+      <div class="kaza-dash-stats">
+        <div class="kaza-dash-stat">
+          <div class="kaza-dash-stat-val" style="color:var(--gold);">${formatNumber(summary.totalPrayerKazaDone)}</div>
+          <div class="kaza-dash-stat-lbl">Toplam Kılınan</div>
+        </div>
+        <div class="kaza-dash-stat">
+          <div class="kaza-dash-stat-val">${formatNumber(Math.floor(summary.totalPrayerKazaDone / Math.max(1, summary.activeCount)))} gün</div>
+          <div class="kaza-dash-stat-lbl">Tam Gün Karşılığı</div>
+        </div>
+        <div class="kaza-dash-stat">
+          <div class="kaza-dash-stat-val" style="color:var(--primary);">${formatNumber(summary.totalPrayerDebt)}</div>
+          <div class="kaza-dash-stat-lbl">Kalan Borç</div>
+        </div>
+      </div>
+      <div class="kaza-dash-breakdown">
+        ${activePrayers
+          .map(
+            (p) =>
+              `<span class="kaza-dash-pill">${p.icon} ${p.label} <strong>${formatNumber(state.prayers.completedKaza[p.key] || 0)}</strong></span>`
+          )
+          .join('')}
+      </div>
+      <p class="card-subtitle" style="margin:8px 0 12px;">
         ${eta.finished ? '✨ ' + eta.text : '📅 Tahmini bitiş: <strong>' + escapeHTML(eta.text) + '</strong>'}
       </p>
       <div class="btn-row">
-        <button class="btn btn-primary" data-action="full-day-kaza" type="button" ${summary.totalPrayerDebt <= 0 ? 'disabled' : ''}>
+        <button class="btn btn-primary" data-action="full-day-kaza" type="button">
           ✓ 1 Gün Kaza Kıldım
         </button>
         <button class="btn btn-soft" data-action="open-kaza-calc" type="button">
           🧮 Hesapla
         </button>
       </div>
-    </section>
-
-    ${(() => {
+    </section>`,
+    hatim_yasin: () => {
       const hGrp = state.hatim.groups.find((g) => g.id === state.hatim.activeGroupId) || state.hatim.groups[0];
       const hDone = hGrp.checkedJuz.length;
       const hTotal = hGrp.targetJuz.length;
@@ -449,8 +705,65 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
         </button>
       </div>
     </section>`;
-    })()}
+    },
+    zikir_quick: () => {
+      const zk = getZikirDisplayState(state, allZikirs);
+      if (!zk) {
+        return `
+        <section class="card zikir-dash-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">📿 Zikirmatik</h2>
+              <p class="card-subtitle">Tesbihat ve günlük zikir sayacı</p>
+            </div>
+            <button class="btn btn-subtle btn-sm" data-action="open-hatim-subtab" data-subtab="zikir" type="button">Aç →</button>
+          </div>
+        </section>`;
+      }
+      const chips = allZikirs
+        .map(
+          (z) =>
+            `<button class="zikir-chip ${z.id === zk.active.id ? 'active' : ''}" data-action="select-zikir" data-id="${z.id}" type="button">${escapeHTML(z.title)}</button>`
+        )
+        .join('');
+      return `
+      <section class="card zikir-dash-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">📿 Zikirmatik</h2>
+            <p class="card-subtitle">Bugün toplam <strong>${formatNumber(zk.todayTotal)}</strong> zikir çekildi</p>
+          </div>
+          <button class="btn btn-subtle btn-sm" data-action="open-hatim-subtab" data-subtab="zikir" type="button">Tam Ekran →</button>
+        </div>
+        <div class="zikir-chips zikir-dash-chips">${chips}</div>
+        <div class="zikir-dash-stage">
+          <div class="zikir-dash-head">
+            <div class="zikir-dash-meta">
+              ${zk.displayArabic ? `<div class="zikir-dash-arabic">${escapeHTML(zk.displayArabic)}</div>` : ''}
+              <div class="zikir-dash-title">${escapeHTML(zk.displayTitle)}</div>
+              <div class="zikir-dash-sub">${escapeHTML(zk.subInfo)}</div>
+            </div>
+            <div class="zikir-dash-counter">
+              <span class="zikir-dash-count">${formatNumber(zk.count)}</span>
+              <span class="zikir-dash-phase">${zk.phaseProgress}/${zk.target}</span>
+            </div>
+          </div>
+          <div class="zikir-dash-progress">
+            <div class="zikir-dash-progress-fill" style="width:${Math.round(zk.ratio * 100)}%"></div>
+          </div>
+          <div class="zikir-dash-actions">
+            <button class="zikir-dash-tap" data-action="tap-zikir" data-id="${zk.active.id}" type="button">
+              +1 Zikir Çek
+            </button>
+            <button class="zikir-dash-reset" data-action="reset-zikir" data-id="${zk.active.id}" type="button" title="Sayacı sıfırla">
+              ↺ Sıfırla
+            </button>
+          </div>
+        </div>
+      </section>`;
+    },
 
+    fast_quick: () => `
     <section class="card">
       <div class="card-header">
         <div>
@@ -467,12 +780,111 @@ export function renderDashboard(state, summary, { showInstallBanner, quoteOffset
           + Oruç Kaydet
         </button>
       </div>
-    </section>
+    </section>`
+  };
+
+  const layout = mergeDashboardLayout(state.settings?.dashboardLayout);
+  const hiddenSet = new Set(layout.hidden);
+  const visibleCount = layout.order.filter((id) => !hiddenSet.has(id)).length;
+
+  const toolbarHtml = dashboardEdit
+    ? `
+      <div class="dash-edit-banner">
+        <div style="min-width:0;">
+          <div style="font-size:0.82rem;font-weight:800;">⋮⋮ Kartları Sürükle &amp; Sırala</div>
+          <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:1px;">Tutamaktan sürükleyip bırakın veya gizleyin (${visibleCount}/${layout.order.length})</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button class="btn btn-subtle btn-sm" style="min-height:30px;padding:4px 10px;font-size:0.74rem;" data-action="reset-dashboard-layout" type="button">↺ Sıfırla</button>
+          <button class="btn btn-primary btn-sm" style="min-height:30px;padding:4px 12px;font-size:0.74rem;" data-action="toggle-dashboard-edit" type="button">✓ Bitti</button>
+        </div>
+      </div>`
+    : `
+      <div class="dash-toolbar">
+        <span class="dash-toolbar-info">Özet • ${visibleCount}/${layout.order.length} kart</span>
+        <button class="dash-edit-pill" data-action="toggle-dashboard-edit" type="button">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+          <span>Düzenle</span>
+        </button>
+      </div>`;
+
+  const cardsHtml = layout.order
+    .map((cardId, idx) => {
+      const isHidden = hiddenSet.has(cardId);
+      if (!dashboardEdit && isHidden) return '';
+      if (!dashboardEdit) {
+        return cardRenderers[cardId]?.() || '';
+      }
+
+      const meta = DASHBOARD_CARDS.find((c) => c.id === cardId) || { icon: '📌', label: cardId, desc: '' };
+      return `
+        <div class="dash-edit-row ${isHidden ? 'is-hidden' : ''}" data-dash-card="${cardId}" data-dash-drag="${cardId}">
+          <span class="dash-drag-handle" data-dash-handle="${cardId}" title="Sürükleyip yer değiştir">⋮⋮</span>
+          <span class="dash-edit-icon" aria-hidden="true">${meta.icon}</span>
+          <div class="dash-edit-info">
+            <div class="dash-edit-title">
+              <span>${escapeHTML(meta.label)}</span>
+              ${isHidden ? '<span class="badge badge-gold" style="font-size:0.58rem;padding:1px 6px;">Gizli</span>' : ''}
+            </div>
+            ${meta.desc ? `<div class="dash-edit-desc">${escapeHTML(meta.desc)}</div>` : ''}
+          </div>
+          <div class="dash-edit-btns">
+            <button class="dash-nudge-btn" data-action="move-dash-card" data-card-id="${cardId}" data-dir="-1" title="Yukarı taşı" ${idx === 0 ? 'disabled' : ''} type="button">↑</button>
+            <button class="dash-nudge-btn" data-action="move-dash-card" data-card-id="${cardId}" data-dir="1" title="Aşağı taşı" ${idx === layout.order.length - 1 ? 'disabled' : ''} type="button">↓</button>
+            <button class="dash-vis-btn ${isHidden ? 'hidden-state' : ''}" data-action="toggle-dash-card-vis" data-card-id="${cardId}" title="${isHidden ? 'Kartı göster' : 'Kartı gizle'}" type="button">
+              ${isHidden ? '👁 Aç' : '🙈 Gizle'}
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    ${
+      showInstallBanner && !isStandaloneMode()
+        ? `
+      <div class="install-banner">
+        <div class="install-banner-text">
+          <strong>Telefona Uygulama Olarak Kur</strong>
+          <span>Android &amp; iOS ana ekranına ekle, internetsiz kullan.</span>
+        </div>
+        <button class="btn btn-gold btn-sm" data-action="trigger-install" type="button">Kur</button>
+      </div>`
+        : ''
+    }
+
+    ${(() => {
+      if (!state.settings.remindersEnabled) return '';
+      const rem = getActiveSweetReminder(state.settings.city, Number(state.settings.reminderMinutes) || 15);
+      if (!rem) return '';
+      return `
+      <section class="sweet-reminder-card">
+        <div class="sweet-reminder-top">
+          <div class="sweet-reminder-title">${rem.icon} ${escapeHTML(rem.title)}</div>
+          <span class="badge badge-gold">${rem.vakitTime}</span>
+        </div>
+        <p class="sweet-reminder-msg">${escapeHTML(rem.message)}</p>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" data-action="open-hoca-for-prayer" data-key="${rem.prayerKey}" type="button">🕌 Hoca ile Kıl</button>
+          <button class="btn btn-soft btn-sm" data-action="quick-mark-prayer-done" data-key="${rem.prayerKey}" type="button">✓ Kıldım</button>
+        </div>
+      </section>`;
+    })()}
+
+    ${toolbarHtml}
+    ${cardsHtml}
   `;
 }
 
-// 2. NAMAZ EKRANI (Çizelge | Kaza | Vakitler | Teheccüt | Hoca)
-export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp, guideState, teheccutState }) {
+// 2. NAMAZ EKRANI (Çizelge | Kaza | Vakitler | Teheccüt | Kuşluk | Hoca)
+export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, activeStamp, guideState, teheccutState, kuslukState, qiblaState }) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
 
   const subTabs = `
@@ -481,12 +893,17 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
       <button class="seg-btn ${namazSubTab === 'kaza' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kaza" type="button">Kaza</button>
       <button class="seg-btn ${namazSubTab === 'vakitler' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="vakitler" type="button">Vakitler</button>
       <button class="seg-btn ${namazSubTab === 'teheccut' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="teheccut" type="button">Teheccüt</button>
+      <button class="seg-btn ${namazSubTab === 'kusluk' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="kusluk" type="button">Kuşluk</button>
       <button class="seg-btn ${namazSubTab === 'guide' ? 'active' : ''}" data-action="set-namaz-subtab" data-subtab="guide" type="button">Hoca</button>
     </div>
   `;
 
   if (namazSubTab === 'teheccut') {
     return `${subTabs}${renderTeheccutScreen(state, summary, teheccutState)}`;
+  }
+
+  if (namazSubTab === 'kusluk') {
+    return `${subTabs}${renderKuslukScreen(state, summary, kuslukState)}`;
   }
 
   if (namazSubTab === 'guide') {
@@ -646,6 +1063,12 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
 
   if (namazSubTab === 'vakitler') {
     const info = getNextPrayerCountdown(new Date(), state.settings.city, state.settings.district, state.settings.customCoords);
+    const qibla = calculateQiblaBearing(state.settings.city, state.settings.customCoords);
+    const q = qiblaState || { active: false, heading: null, status: '' };
+    const needleDeg = q.active && Number.isFinite(q.heading) ? (qibla.bearing - q.heading) : qibla.bearing;
+    const normDiff = q.active && Number.isFinite(q.heading) ? Math.abs(((qibla.bearing - q.heading + 540) % 360) - 180) : 999;
+    const isAligned = q.active && normDiff <= 6;
+
     const rows = info.times
       .map((t) => {
         const isCurrent = t.key === info.current.key;
@@ -678,6 +1101,53 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
         </div>
         <div class="list-stack">
           ${rows}
+        </div>
+        <div class="vakit-precision-note">
+          ℹ️ Vakitler Diyanet İşleri hesaplama açılarına göre (İmsak 18°, Yatsı 17°, 1× İkindi) çevrimdışı hesaplanır; ilçe rakımına bağlı <strong>±1–2 dk</strong> fark oluşabileceğinden özellikle İmsak ve İftar anlarında ihtiyat payı bırakmanız önerilir.
+        </div>
+      </section>
+
+      <section class="card qibla-card" style="text-align:center;">
+        <div class="card-header" style="text-align:left;">
+          <div>
+            <h2 class="card-title">🧭 Kıble Pusulası</h2>
+            <p class="card-subtitle">${escapeHTML(qibla.cityLabel)} için Kâbe açısı: <strong>${qibla.bearing}° ${qibla.cardinalTR}</strong></p>
+          </div>
+          <span class="badge badge-gold">${qibla.bearing}°</span>
+        </div>
+
+        <div class="qibla-compass-wrap">
+          <svg id="qibla-ring" class="qibla-ring" viewBox="0 0 220 220" style="transform:rotate(${needleDeg}deg);">
+            <circle cx="110" cy="110" r="98" fill="rgba(255,255,255,0.04)" stroke="rgba(240,195,94,0.38)" stroke-width="2" />
+            <circle cx="110" cy="110" r="82" fill="none" stroke="rgba(255,255,255,0.14)" stroke-dasharray="4 6" stroke-width="1.5" />
+            <text x="110" y="25" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="800">KÂBE</text>
+            <polygon points="110,30 120,66 110,58 100,66" fill="#f5ce73" />
+            <line x1="110" y1="58" x2="110" y2="176" stroke="rgba(245,206,115,0.45)" stroke-width="3" stroke-linecap="round" />
+          </svg>
+          <div class="qibla-center-badge">
+            <span style="font-size:1.1rem;line-height:1;">🕋</span>
+            <span id="qibla-deg-text" style="font-size:0.65rem;font-weight:800;color:#fde68a;">${qibla.bearing}°</span>
+          </div>
+        </div>
+
+        <div>
+          <span id="qibla-status" class="qibla-status-pill ${isAligned ? 'aligned' : ''}">
+            ${
+              !q.active
+                ? `Kuzey'den saat yönünde ${qibla.bearing}° (${qibla.cardinalTR})`
+                : isAligned
+                ? '✨ Kıble Yönündesiniz!'
+                : Number.isFinite(q.heading)
+                ? `Telefonu altın ok yukarı bakana kadar çevirin`
+                : escapeHTML(q.status || 'Sensör verisi bekleniyor...')
+            }
+          </span>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn ${q.active ? 'btn-subtle' : 'btn-gold'} btn-sm" style="${q.active ? 'background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);' : ''}" data-action="${q.active ? 'stop-qibla-compass' : 'start-qibla-compass'}" type="button">
+            ${q.active ? '⏹ Pusulayı Durdur' : '🧭 Canlı Pusulayı Başlat'}
+          </button>
         </div>
       </section>
     `;
@@ -802,7 +1272,8 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
             <div class="prayer-icon-box" aria-hidden="true">${p.icon}</div>
             <div>
               <div class="prayer-name">${p.label}</div>
-              <div class="prayer-meta">${p.rekat} • Kılınan: ${formatNumber(done)}</div>
+              <div class="prayer-meta">${p.rekat} • Kılınan: <strong>${formatNumber(done)}</strong></div>
+              <button class="btn btn-soft btn-sm" style="min-height:26px;padding:2px 8px;font-size:0.68rem;margin-top:4px;" data-action="prayer-kaza-minus" data-key="${p.key}" type="button">✓ +1 Kaza Kıldım</button>
             </div>
           </div>
           <div class="prayer-controls">
@@ -834,8 +1305,8 @@ export function renderNamaz(state, summary, { namazSubTab, matrixEndDate, active
     </div>
 
     <div class="btn-row">
-      <button class="btn btn-primary" data-action="full-day-kaza" type="button" ${summary.totalPrayerDebt <= 0 ? 'disabled' : ''}>
-        ✓ 1 Tam Gün Kaza Düş
+      <button class="btn btn-primary" data-action="full-day-kaza" type="button">
+        ✓ 1 Tam Gün Kaza Kıldım
       </button>
       <button class="btn btn-soft" data-action="open-kaza-calc" type="button">
         🧮 Kaza Hesapla
@@ -1031,14 +1502,72 @@ export function renderOruc(state, summary, { calYear, calMonth, activeFastStamp 
 }
 
 // 4. HATİM, YASİN VE ZİKİRMATİK EKRANI
-export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilter = 'all' } = {}) {
+function normalizeEsmaSearch(str) {
+  return String(str || '')
+    .toLocaleLowerCase('tr-TR')
+    .replaceAll('â', 'a')
+    .replaceAll('î', 'i')
+    .replaceAll('û', 'u')
+    .replaceAll('ş', 's')
+    .replaceAll('ı', 'i')
+    .replaceAll('ğ', 'g')
+    .replaceAll('ü', 'u')
+    .replaceAll('ö', 'o')
+    .replaceAll('ç', 'c')
+    .replaceAll('’', '')
+    .replaceAll("'", '');
+}
+
+export function renderEsmaGridHTML(esmaQuery = '') {
+  const q = normalizeEsmaSearch((esmaQuery || '').trim());
+  const filtered = q
+    ? ESMAUL_HUSNA.filter(
+        (e) =>
+          normalizeEsmaSearch(e.name).includes(q) ||
+          normalizeEsmaSearch(e.meaning).includes(q) ||
+          String(e.no) === q
+      )
+    : ESMAUL_HUSNA;
+
+  if (filtered.length === 0) {
+    return '<div class="empty-state">Aramanızla eşleşen Esma bulunamadı.</div>';
+  }
+
+  return filtered
+    .map(
+      (e) => `
+      <div class="esma-card">
+        <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+          <span class="esma-num">${e.no}</span>
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:0.92rem;">${escapeHTML(e.name)}</strong>
+              <span class="esma-arabic">${escapeHTML(e.arabic)}</span>
+            </div>
+            <div style="font-size:0.76rem;color:var(--text-secondary);line-height:1.4;margin-top:2px;">${escapeHTML(e.meaning)}</div>
+          </div>
+        </div>
+        <button class="btn btn-soft btn-sm" style="flex-shrink:0;" data-action="zikir-from-esma" data-esma-id="${e.id}" type="button">📿 ${e.target}</button>
+      </div>
+    `
+    )
+    .join('');
+}
+
+export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilter = 'all', esmaQuery = '', huzurSubTab = 'kesfet', huzurAudioState = null, juzReader = null, ilahiState = null } = {}) {
   const subTabs = `
     <div class="segmented">
-      <button class="seg-btn ${kuranSubTab === 'hatim' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="hatim" type="button">Hatim (30 Cüz)</button>
-      <button class="seg-btn ${kuranSubTab === 'yasin' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="yasin" type="button">Yasin Takibi</button>
-      <button class="seg-btn ${kuranSubTab === 'zikir' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="zikir" type="button">Zikirmatik</button>
+      <button class="seg-btn ${kuranSubTab === 'hatim' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="hatim" type="button">Hatim</button>
+      <button class="seg-btn ${kuranSubTab === 'yasin' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="yasin" type="button">Yasin</button>
+      <button class="seg-btn ${kuranSubTab === 'zikir' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="zikir" type="button">Zikir</button>
+      <button class="seg-btn ${kuranSubTab === 'esma' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="esma" type="button">Esma (99)</button>
+      <button class="seg-btn ${kuranSubTab === 'ruh' ? 'active' : ''}" data-action="set-kuran-subtab" data-subtab="ruh" type="button">🌿 Ruh Hali</button>
     </div>
   `;
+
+  if (kuranSubTab === 'ruh') {
+    return `${subTabs}${renderHuzurScreen(state, allZikirs, { huzurSubTab, huzurAudioState, juzReader, ilahiState })}`;
+  }
 
   // --- A) HATİM (ÇOKLU GRUP & CÜZ) SEKME ---
   if (kuranSubTab === 'hatim') {
@@ -1158,12 +1687,13 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
           <button class="btn btn-subtle btn-sm" data-action="open-edit-hatim-group" type="button">⚙ Düzenle</button>
         </div>
 
-        <div class="btn-row" style="margin-bottom:10px;">
+        <div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap;">
           ${
             remainCount === 0
               ? `<button class="btn btn-gold" data-action="complete-hatim" type="button">🎉 Tamamla &amp; Yeni Tur Başlat</button>`
               : `<button class="btn btn-primary" data-action="check-next-juz" type="button">✓ Sıradaki Cüzü Tikle</button>`
           }
+          <button class="btn btn-soft" data-action="open-juz-reader" data-juz="${targetList.find((n) => !checkedSet.has(n)) || targetList[0] || 1}" type="button">📖 ${targetList.find((n) => !checkedSet.has(n)) || targetList[0] || 1}. Cüzü Oku &amp; Dinle</button>
           <button class="btn btn-subtle" data-action="reset-hatim" type="button" ${doneCount === 0 ? 'disabled' : ''}>↺ Sıfırla</button>
         </div>
 
@@ -1255,44 +1785,52 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
     `;
   }
 
-  // --- C) ZİKİRMATİK SEKME ---
-  const activeId = state.zikir.activeId || 'tesbihat';
-  const active = allZikirs.find((z) => z.id === activeId) || allZikirs[0];
-  const count = state.zikir.counts[active.id] || 0;
-  const target = active.target || 33;
-  const today = getTodayStr();
-  const todayTotal = state.zikir.dailyTotals[today] || 0;
+  // --- C-2) ESMAÜL HÜSNA (99 İSİM) SEKME ---
+  if (kuranSubTab === 'esma') {
+    const todayEsma = getEsmaOfDay();
 
-  let displayTitle = active.title;
-  let displayArabic = active.arabic;
-  let phaseProgress = count % target;
-  if (count > 0 && phaseProgress === 0) phaseProgress = target;
-  let subInfo = `Hedef: ${target} • Tamamlanan tur: ${Math.floor(count / target)}`;
+    return `
+      ${subTabs}
+      <section class="esma-spotlight">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+          <span class="hero-badge" style="margin:0;">✨ Günün Esması (${todayEsma.no}/99)</span>
+          <span class="badge badge-gold">Tavsiye: ${todayEsma.target}×</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div style="font-size:1.35rem;font-weight:800;">${escapeHTML(todayEsma.name)}</div>
+            <div style="font-size:0.82rem;opacity:0.88;margin-top:3px;line-height:1.45;">${escapeHTML(todayEsma.meaning)}</div>
+          </div>
+          <div style="font-size:2rem;font-weight:700;color:#fde68a;flex-shrink:0;">${escapeHTML(todayEsma.arabic)}</div>
+        </div>
+        <button class="btn btn-gold btn-sm" style="margin-top:12px;" data-action="zikir-from-esma" data-esma-id="${todayEsma.id}" type="button">
+          📿 Zikirmatikte Çek (${todayEsma.target}×)
+        </button>
+      </section>
 
-  if (active.isTesbihat) {
-    const stepIn99 = count % 99;
-    if (count > 0 && stepIn99 === 0) {
-      displayTitle = 'Tesbihat Tamamlandı ✓';
-      displayArabic = 'لَا إِلٰهَ إِلَّا اللّٰهُ وَحْدَهُ لَا شَرِيكَ لَهُ';
-      subInfo = `33×3 tamamlandı (Tur: ${Math.floor(count / 99)})`;
-    } else if (stepIn99 < 33) {
-      displayTitle = '1/3 • Sübhanallah';
-      displayArabic = 'سُبْحَانَ اللّٰهِ';
-      subInfo = `Sübhanallah: ${stepIn99} / 33`;
-    } else if (stepIn99 < 66) {
-      displayTitle = '2/3 • Elhamdülillah';
-      displayArabic = 'اَلْحَمْدُ لِلّٰهِ';
-      subInfo = `Elhamdülillah: ${stepIn99 - 33} / 33`;
-    } else {
-      displayTitle = '3/3 • Allahu Ekber';
-      displayArabic = 'اَللّٰهُ اَكْبَرُ';
-      subInfo = `Allahu Ekber: ${stepIn99 - 66} / 33`;
-    }
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Esmaül Hüsna (99 İsim)</h2>
+            <p class="card-subtitle">Anlamını okuyun veya dokunup Zikirmatik'e aktarın</p>
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <input id="esma-search-input" class="form-input" type="search" value="${escapeHTML(esmaQuery)}" placeholder="🔍 İsim veya anlam ara (ör: Şifa, Rezzak, Sabır)..." />
+        </div>
+        <div id="esma-grid-list" class="esma-grid">
+          ${renderEsmaGridHTML(esmaQuery)}
+        </div>
+      </section>
+    `;
   }
+
+  // --- C) ZİKİRMATİK SEKME ---
+  const zk = getZikirDisplayState(state, allZikirs);
+  const { active, count, target, todayTotal, displayTitle, displayArabic, phaseProgress, subInfo, ratio } = zk;
 
   const r = 98;
   const c = 2 * Math.PI * r;
-  const ratio = Math.min(1, phaseProgress / target);
   const offset = c - ratio * c;
 
   const chips = allZikirs
@@ -1312,6 +1850,23 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
     </div>
 
     <section class="card zikir-stage">
+      ${
+        active.isTesbihat
+          ? (() => {
+              const s99 = count % 99;
+              const p1 = count > 0 && s99 === 0 ? 'done' : s99 < 33 ? 'active' : 'done';
+              const p2 = count > 0 && s99 === 0 ? 'done' : s99 >= 66 ? 'done' : s99 >= 33 ? 'active' : '';
+              const p3 = count > 0 && s99 === 0 ? 'done' : s99 >= 66 ? 'active' : '';
+              return `
+                <div class="tesbihat-phases">
+                  <div class="tesbihat-phase-pill ${p1}">1. Sübhanallah (33)</div>
+                  <div class="tesbihat-phase-pill ${p2}">2. Elhamdülillah (33)</div>
+                  <div class="tesbihat-phase-pill ${p3}">3. Allahuekber (33)</div>
+                </div>
+              `;
+            })()
+          : ''
+      }
       ${displayArabic ? `<div class="zikir-arabic">${escapeHTML(displayArabic)}</div>` : ''}
       <h2 class="zikir-title">${escapeHTML(displayTitle)}</h2>
       <p class="zikir-sub">${escapeHTML(subInfo)}</p>
@@ -1352,8 +1907,841 @@ export function renderZikir(state, allZikirs, { kuranSubTab = 'hatim', hatimFilt
   `;
 }
 
+// --- E) RUH HALİNE GÖRE HUZUR, KUR'AN, İLAHİ & DUAHANE ---
+export function renderHuzurScreen(state, allZikirs = [], { huzurSubTab = 'kesfet', huzurAudioState = null, juzReader = null, ilahiState = null } = {}) {
+  const huzur = state.huzur || {};
+  const mood = getMoodById(huzur.selectedMood || 'sukunet');
+  const today = getTodayStr();
+  const stepsToday = huzur.dailySteps?.[today] || {};
+  const stepDoneCount = ['ayet', 'dua', 'kissa'].filter((k) => Boolean(stepsToday[k])).length;
+  const fontSize = huzur.fontSize || 'md';
+  const showTranslit = Boolean(huzur.showTranslit);
+  const bookmarks = huzur.bookmarks || [];
+  const bookmarkSet = new Set(bookmarks.map((b) => b.id));
+  const aminedSet = new Set(huzur.aminedIds || []);
+  const dailyFlow = getDailyHuzurFlow(new Date());
+
+  const innerTabs = `
+    <div class="huzur-inner-tabs" role="tablist">
+      <button class="huzur-tab-pill ${huzurSubTab === 'kesfet' ? 'active' : ''}" data-action="set-huzur-subtab" data-subtab="kesfet" type="button">✨ His &amp; Akış</button>
+      <button class="huzur-tab-pill ${huzurSubTab === 'kuran' ? 'active' : ''}" data-action="set-huzur-subtab" data-subtab="kuran" type="button">🎧 Kur’an &amp; Meal</button>
+      <button class="huzur-tab-pill ${huzurSubTab === 'ilahi' ? 'active' : ''}" data-action="set-huzur-subtab" data-subtab="ilahi" type="button">🎵 İlahiler</button>
+      <button class="huzur-tab-pill ${huzurSubTab === 'dua' ? 'active' : ''}" data-action="set-huzur-subtab" data-subtab="dua" type="button">🤲 Duahane</button>
+      <button class="huzur-tab-pill ${huzurSubTab === 'kissalar' ? 'active' : ''}" data-action="set-huzur-subtab" data-subtab="kissalar" type="button">📜 Kıssalar (${bookmarks.length})</button>
+    </div>
+  `;
+
+  if (huzurSubTab === 'ilahi') {
+    const ilahi = ilahiState || {
+      collectionId: 'muziksiz',
+      query: '',
+      loading: false,
+      error: '',
+      tracks: [],
+      downloadingIds: {}
+    };
+    const downloadedList = huzur.downloadedIlahis || [];
+    const downloadedMap = new Map(downloadedList.map((d) => [d.id, d]));
+    const displayTracks = ilahi.collectionId === 'downloaded' ? downloadedList : ilahi.tracks || [];
+    const audio = huzurAudioState || {};
+    const playingMode = audio.playMode === 'ilahi';
+    const currentTrack =
+      displayTracks.find((t) => t.id === audio.ilahiTrackId) ||
+      (playingMode && audio.ilahiTrackId
+        ? { id: audio.ilahiTrackId, title: audio.ilahiTitle, artist: audio.ilahiArtist }
+        : null) ||
+      displayTracks[0] ||
+      null;
+    const isCurrentPlaying = playingMode && audio.isPlaying && currentTrack && audio.ilahiTrackId === currentTrack.id;
+    const progressPct =
+      playingMode && audio.duration > 0 ? Math.min(100, Math.round((audio.currentTime / audio.duration) * 100)) : 0;
+
+    const collectionChips = [
+      ...ILAHI_COLLECTIONS.map(
+        (c) => `
+        <button class="zikir-chip ${ilahi.collectionId === c.id ? 'active' : ''}" data-action="ilahi-select-collection" data-id="${c.id}" type="button">
+          ${escapeHTML(c.label)}
+        </button>`
+      ),
+      `<button class="zikir-chip ${ilahi.collectionId === 'downloaded' ? 'active' : ''}" data-action="ilahi-select-collection" data-id="downloaded" type="button">
+        ⬇️ İndirilenler (${downloadedList.length})
+      </button>`
+    ].join('');
+
+    let listHtml = '';
+    if (ilahi.loading) {
+      listHtml = `<div style="text-align:center;padding:24px 12px;" class="card-subtitle">🎵 İlahi arşivi yükleniyor...</div>`;
+    } else if (ilahi.error) {
+      listHtml = `
+        <div style="text-align:center;padding:18px 12px;">
+          <div style="font-weight:750;color:var(--danger);margin-bottom:6px;">⚠️ İlahi listesi alınamadı</div>
+          <p class="card-subtitle" style="margin-bottom:10px;">${escapeHTML(ilahi.error)}</p>
+          <button class="btn btn-primary btn-sm" data-action="ilahi-search" type="button">↻ Tekrar Dene</button>
+        </div>`;
+    } else if (!displayTracks.length) {
+      listHtml = `<div class="empty-state">${
+        ilahi.collectionId === 'downloaded'
+          ? 'Henüz indirilmiş ilahi yok. Beğendiğiniz ilahilerin yanındaki ⬇ İndir butonuna basın.'
+          : 'Aramanızla eşleşen ilahi bulunamadı. Farklı bir isim veya kelime deneyin (ör. Allah, Medine, Salavat, Yunus).'
+      }</div>`;
+    } else {
+      listHtml = displayTracks
+        .map((t) => {
+          const isThisPlaying = playingMode && audio.ilahiTrackId === t.id && audio.isPlaying;
+          const isThisSelected = playingMode && audio.ilahiTrackId === t.id;
+          const isDownloaded = downloadedMap.has(t.id);
+          const isDownloading = Boolean(ilahi.downloadingIds?.[t.id]);
+          const durStr = formatTrackDuration(t.durationSec);
+          const sizeStr = formatTrackSizeMB(t.sizeBytes);
+          const metaParts = [t.artist, durStr !== '--:--' ? durStr : '', sizeStr].filter(Boolean).join(' • ');
+
+          return `
+            <div class="ilahi-track-row ${isThisSelected ? 'is-playing' : ''}">
+              <button
+                class="ilahi-play-icon"
+                data-action="ilahi-play-track"
+                data-id="${escapeHTML(t.id)}"
+                type="button"
+                aria-label="${escapeHTML(t.title)} dinle"
+              >${isThisPlaying ? '❚❚' : '▶'}</button>
+              <div class="ilahi-track-info" data-action="ilahi-play-track" data-id="${escapeHTML(t.id)}">
+                <div class="ilahi-track-title">${escapeHTML(t.title)}</div>
+                <div class="ilahi-track-meta">${escapeHTML(metaParts)}</div>
+              </div>
+              <div class="ilahi-track-actions">
+                ${
+                  isDownloaded
+                    ? `<span class="badge badge-green">✓ İndirildi</span>
+                       <button class="btn btn-danger-soft btn-sm" data-action="ilahi-remove-download" data-id="${escapeHTML(t.id)}" type="button" title="İndirilenlerden kaldır">🗑</button>`
+                    : `<button class="btn btn-soft btn-sm" data-action="ilahi-download-track" data-id="${escapeHTML(t.id)}" type="button" ${isDownloading ? 'disabled' : ''}>
+                        ${isDownloading ? '⏳ İndiriliyor' : '⬇ İndir'}
+                      </button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    return `
+      ${innerTabs}
+
+      <section class="huzur-player-card">
+        ${renderNatureBackdropSVG('stars')}
+        <div class="huzur-player-content">
+          <div class="huzur-player-top">
+            <div>
+              <span class="badge badge-gold">🎵 İlahi &amp; Tasavvuf Çalar</span>
+              <h2 class="huzur-player-title">${escapeHTML(currentTrack ? currentTrack.title : 'İlahi Seçin veya Arayın')}</h2>
+              <p class="huzur-player-sub">${escapeHTML(
+                currentTrack
+                  ? `${currentTrack.artist || 'İlahi'} ${downloadedMap.has(currentTrack.id) ? '• ⬇️ Çevrimdışı Hazır' : '• 🌐 Açık MP3 Arşivi'}`
+                  : 'Aşağıdan dilediğiniz ilahiyi arayıp dinleyebilir veya cihazınıza indirebilirsiniz'
+              )}</p>
+            </div>
+            ${
+              currentTrack && !downloadedMap.has(currentTrack.id)
+                ? `<button class="ruh-bookmark-btn" data-action="ilahi-download-track" data-id="${escapeHTML(currentTrack.id)}" type="button" ${ilahi.downloadingIds?.[currentTrack.id] ? 'disabled' : ''}>${ilahi.downloadingIds?.[currentTrack.id] ? '⏳' : '⬇ İndir'}</button>`
+                : ''
+            }
+          </div>
+
+          <div class="huzur-audio-bar">
+            <div class="huzur-audio-progress" data-action="huzur-seek-bar" title="İlerlet">
+              <div class="huzur-audio-fill" style="width:${progressPct}%"></div>
+            </div>
+            <div class="huzur-audio-times">
+              <span>${playingMode ? formatAudioClock(audio.currentTime) : '0:00'}</span>
+              <span>${playingMode && audio.duration > 0 ? formatAudioClock(audio.duration) : formatTrackDuration(currentTrack?.durationSec || 0)}</span>
+            </div>
+          </div>
+
+          <div class="huzur-audio-controls">
+            <button class="huzur-ctrl-btn" data-action="ilahi-prev" type="button" title="Önceki ilahi" ${!displayTracks.length ? 'disabled' : ''}>⏮</button>
+            <button class="huzur-play-btn" data-action="ilahi-toggle-play" type="button" ${!currentTrack ? 'disabled' : ''}>
+              ${playingMode && audio.isLoading ? '⏳ Yükleniyor...' : isCurrentPlaying ? '⏸ Duraklat' : '▶ İlahiyi Dinle'}
+            </button>
+            <button class="huzur-ctrl-btn" data-action="ilahi-next" type="button" title="Sonraki ilahi" ${!displayTracks.length ? 'disabled' : ''}>⏭</button>
+          </div>
+
+          ${playingMode && audio.error ? `<div class="huzur-audio-err">${escapeHTML(audio.error)}</div>` : ''}
+          <div class="huzur-bg-note">💾 İndirdiğiniz ilahiler hem telefonunuza MP3 olarak kaydedilir hem de çevrimdışı dinlenir.</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div>
+            <h3 class="card-title">🔍 İlahi Ara &amp; Dinle</h3>
+            <p class="card-subtitle">İlahi adı veya sanatçı yazıp arayın (ör. Mekke, Abdurrahman Önül, Salavat)</p>
+          </div>
+        </div>
+        <div class="ilahi-search-row">
+          <input
+            id="ilahi-search-input"
+            class="form-input"
+            type="search"
+            value="${escapeHTML(ilahi.query || '')}"
+            placeholder="İlahi veya sanatçı ara..."
+            aria-label="İlahi ara"
+          />
+          <button class="btn btn-primary" data-action="ilahi-search" type="button">Ara</button>
+        </div>
+        <div class="zikir-chips" style="margin-top:10px;">
+          ${collectionChips}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">${
+              ilahi.collectionId === 'downloaded'
+                ? '⬇️ İndirilen İlahiler (Çevrimdışı)'
+                : ilahi.query
+                  ? `🎵 “${escapeHTML(ilahi.query)}” Sonuçları`
+                  : `🎵 ${escapeHTML((ILAHI_COLLECTIONS.find((c) => c.id === ilahi.collectionId) || ILAHI_COLLECTIONS[0]).label)}`
+            }</h3>
+            <p class="card-subtitle">${displayTracks.length} ilahi listeleniyor</p>
+          </div>
+        </div>
+        <div class="ilahi-list-stack">${listHtml}</div>
+      </section>
+    `;
+  }
+
+  if (huzurSubTab === 'kuran') {
+    const kuranMode = huzur.kuranMode === 'cuz' ? 'cuz' : 'sure';
+    const activeSurah = HUZUR_SURAHS.find((s) => s.id === (huzur.activeSurahId || 'insirah')) || HUZUR_SURAHS[0];
+    const audio = huzurAudioState || {
+      playMode: 'surah',
+      currentSurahId: activeSurah.id,
+      juzNum: huzur.activeJuz || 1,
+      juzAyahIndex: 0,
+      juzAyahNumber: 0,
+      juzSurahNameTr: '',
+      juzAyahInSurah: 0,
+      isPlaying: false,
+      isLoading: false,
+      error: '',
+      currentTime: 0,
+      duration: 0,
+      natureId: 'none'
+    };
+
+    const modeTabsHtml = `
+      <div class="segmented" style="margin-bottom:10px;">
+        <button class="seg-btn ${kuranMode === 'sure' ? 'active' : ''}" data-action="huzur-set-kuran-mode" data-mode="sure" type="button">📖 Kısa Sureler (Çevrimdışı)</button>
+        <button class="seg-btn ${kuranMode === 'cuz' ? 'active' : ''}" data-action="huzur-set-kuran-mode" data-mode="cuz" type="button">📚 30 Cüz (Tam Kur’an)</button>
+      </div>
+    `;
+
+    const natureBtns = NATURE_SOUNDS.map(
+      (n) => `
+        <button class="ruh-mood-pill ${audio.natureId === n.id ? 'active' : ''}" data-action="huzur-set-nature" data-id="${n.id}" type="button">
+          <span>${n.icon}</span>
+          <span>${escapeHTML(n.label)}</span>
+        </button>`
+    ).join('');
+
+    const natureAndReadCard = `
+      <section class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div>
+            <h3 class="card-title" style="font-size:0.92rem;">🎧 Arka Plan Doğa Atmosferi &amp; Okuma Ayarı</h3>
+            <p class="card-subtitle">Dinlerken hafif doğa sesi ekleyin veya yazı boyutunu ayarlayın</p>
+          </div>
+        </div>
+        <div class="ruh-mood-strip" style="margin-bottom:10px;">${natureBtns}</div>
+        <div class="huzur-read-bar">
+          <div class="huzur-font-group" role="group" aria-label="Yazı boyutu">
+            ${['sm', 'md', 'lg', 'xl']
+              .map(
+                (sz, idx) =>
+                  `<button class="btn btn-sm ${fontSize === sz ? 'btn-primary' : 'btn-subtle'}" data-action="huzur-font-size" data-size="${sz}" type="button">${['A-', 'A', 'A+', 'A++'][idx]}</button>`
+              )
+              .join('')}
+          </div>
+          <button class="btn btn-sm ${showTranslit ? 'btn-primary' : 'btn-subtle'}" data-action="huzur-toggle-translit" type="button">
+            ${showTranslit ? '✓ Okunuş Açık' : 'Okunuş Göster'}
+          </button>
+        </div>
+      </section>
+    `;
+
+    if (kuranMode === 'cuz') {
+      const jr = juzReader || { juzNum: huzur.activeJuz || 1, loading: false, error: '', data: null, surahFilter: 'all', page: 0 };
+      const juzNum = jr.juzNum || huzur.activeJuz || 1;
+      const juzMeta = getJuzMeta(juzNum);
+      const hatimGroup = state.hatim?.groups?.find((g) => g.id === state.hatim.activeGroupId) || state.hatim?.groups?.[0];
+      const isHatimDone = (hatimGroup?.checkedJuz || []).includes(juzNum);
+      const isJuzSaved = bookmarkSet.has(`juz:${juzNum}`);
+      const playingJuz = audio.playMode === 'juz' && audio.isPlaying && audio.juzNum === juzNum;
+      const loadedData = jr.data && jr.data.juz === juzNum ? jr.data : null;
+      const progressPct = audio.duration > 0 ? Math.min(100, Math.round((audio.currentTime / audio.duration) * 100)) : 0;
+
+      const juzOptions = JUZ_CATALOG.map(
+        (j) => `<option value="${j.num}" ${j.num === juzNum ? 'selected' : ''}>${j.num}. Cüz — ${escapeHTML(j.name)} (${escapeHTML(j.range)})</option>`
+      ).join('');
+
+      const hatimDoneSet = new Set(hatimGroup?.checkedJuz || []);
+      const juzQuickChips = JUZ_CATALOG.map(
+        (j) => `<button class="zikir-chip ${j.num === juzNum ? 'active' : ''}" data-action="huzur-select-juz" data-juz="${j.num}" type="button">${hatimDoneSet.has(j.num) ? '✓ ' : ''}${j.num}. Cüz</button>`
+      ).join('');
+
+      let juzBodyHtml = '';
+      if (jr.loading) {
+        juzBodyHtml = `
+          <section class="card" style="text-align:center;padding:24px 16px;">
+            <div style="font-size:1.5rem;margin-bottom:6px;">📚</div>
+            <div style="font-weight:800;margin-bottom:4px;">${juzNum}. Cüz Yükleniyor...</div>
+            <p class="card-subtitle">Arapça metin, Diyanet Türkçe Meal ve ayet bazlı Mişârî tilaveti hazırlanıyor. İlk yüklemeden sonra çevrimdışı da önbellekte saklanır.</p>
+          </section>`;
+      } else if (jr.error) {
+        juzBodyHtml = `
+          <section class="card" style="text-align:center;padding:20px 16px;">
+            <div style="font-weight:800;color:var(--danger);margin-bottom:6px;">⚠️ Cüz Yüklenemedi</div>
+            <p class="card-subtitle" style="margin-bottom:12px;">${escapeHTML(jr.error)}</p>
+            <button class="btn btn-primary btn-sm" data-action="huzur-select-juz" data-juz="${juzNum}" type="button">↻ Tekrar Dene</button>
+          </section>`;
+      } else if (loadedData) {
+        const allAyahs = loadedData.ayahs || [];
+        const indexedAyahs = allAyahs.map((a, idx) => ({ ...a, _queueIndex: idx }));
+        const filteredAyahs =
+          jr.surahFilter && jr.surahFilter !== 'all'
+            ? indexedAyahs.filter((a) => String(a.surahNum) === String(jr.surahFilter))
+            : indexedAyahs;
+
+        const pageSize = 30;
+        const totalPages = Math.max(1, Math.ceil(filteredAyahs.length / pageSize));
+        const curPage = Math.max(0, Math.min(totalPages - 1, jr.page || 0));
+        const pageSlice = filteredAyahs.slice(curPage * pageSize, (curPage + 1) * pageSize);
+
+        const surahFilterChips = `
+          <button class="ruh-mood-pill ${jr.surahFilter === 'all' ? 'active' : ''}" data-action="huzur-juz-surah-filter" data-surah="all" type="button">Tümü (${allAyahs.length})</button>
+          ${(loadedData.surahs || [])
+            .map(
+              (s) => `
+              <button class="ruh-mood-pill ${String(jr.surahFilter) === String(s.number) ? 'active' : ''}" data-action="huzur-juz-surah-filter" data-surah="${s.number}" type="button">
+                ${s.number}. ${escapeHTML(s.nameTr)} (${s.count})
+              </button>`
+            )
+            .join('')}
+        `;
+
+        const pagerHtml =
+          totalPages > 1
+            ? `
+          <div class="huzur-juz-pager">
+            <button class="btn btn-subtle btn-sm" data-action="huzur-juz-page" data-page="${curPage - 1}" type="button" ${curPage === 0 ? 'disabled' : ''}>‹ Önceki Sayfa</button>
+            <span class="huzur-pager-info">Sayfa ${curPage + 1} / ${totalPages}</span>
+            <button class="btn btn-subtle btn-sm" data-action="huzur-juz-page" data-page="${curPage + 1}" type="button" ${curPage >= totalPages - 1 ? 'disabled' : ''}>Sonraki Sayfa ›</button>
+          </div>`
+            : '';
+
+        let prevSurah = null;
+        const ayahsHtml = pageSlice
+          .map((a) => {
+            const showSurahBanner = a.surahNum !== prevSurah;
+            prevSurah = a.surahNum;
+            const isPlayingThis = audio.playMode === 'juz' && audio.juzAyahNumber === a.number;
+            const showBesmeleRow = showSurahBanner && a.surahNum !== 1 && a.surahNum !== 9 && a.numberInSurah === 1;
+            return `
+              ${
+                showSurahBanner
+                  ? `<div class="huzur-surah-banner">
+                      <span>${a.surahNum}. ${escapeHTML(a.surahNameTr)} Suresi</span>
+                      <span class="huzur-surah-banner-ar">${escapeHTML(a.surahNameAr)}</span>
+                    </div>`
+                  : ''
+              }
+              ${
+                showBesmeleRow
+                  ? `<div class="huzur-besmele-row huzur-font-${fontSize}">
+                      <div class="huzur-verse-ar" style="text-align:center;">بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّح۪يمِ</div>
+                      <div class="huzur-verse-tr" style="text-align:center;">Rahmân (ve) rahîm (olan) Allah’ın adıyla.</div>
+                    </div>`
+                  : ''
+              }
+              <div class="huzur-verse-row ${isPlayingThis ? 'is-playing' : ''}">
+                <div class="huzur-verse-col">
+                  <div class="huzur-verse-num">${a.numberInSurah}</div>
+                  <button class="huzur-ayah-play-btn" data-action="huzur-play-juz-ayah" data-index="${a._queueIndex}" type="button" title="Bu ayetten dinle">
+                    ${isPlayingThis && audio.isPlaying ? '❚❚' : '▶'}
+                  </button>
+                </div>
+                <div class="huzur-verse-body huzur-font-${fontSize}">
+                  <div class="huzur-verse-ar">${escapeHTML(a.ar)}</div>
+                  ${showTranslit && a.trRead ? `<div class="huzur-verse-read">${escapeHTML(a.trRead)}</div>` : ''}
+                  <div class="huzur-verse-tr">${escapeHTML(a.tr)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        juzBodyHtml = `
+          <section class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div>
+                <h3 class="card-title" style="font-size:0.92rem;">📖 ${juzNum}. Cüz — Sure &amp; Ayetler</h3>
+                <p class="card-subtitle">Türkiye Diyanet Vakfı Meali • İstediğin ayetin ▶ simgesine basarak dinle</p>
+              </div>
+              <button class="btn btn-sm ${isHatimDone ? 'btn-primary' : 'btn-soft'}" data-action="toggle-juz" data-juz="${juzNum}" type="button">
+                ${isHatimDone ? '✓ Hatimde Okundu' : '○ Hatimde İşaretle'}
+              </button>
+            </div>
+            <div class="ruh-mood-strip" style="margin-bottom:10px;">${surahFilterChips}</div>
+            ${pagerHtml}
+            <div class="huzur-verses-list">${ayahsHtml}</div>
+            ${pagerHtml ? `<div style="margin-top:12px;">${pagerHtml}</div>` : ''}
+          </section>
+        `;
+      }
+
+      return `
+        ${innerTabs}
+        ${modeTabsHtml}
+
+        <div class="huzur-juz-picker-row">
+          <button class="icon-btn-sm" data-action="huzur-step-juz" data-delta="-1" type="button" title="Önceki cüz">‹</button>
+          <select id="huzur-juz-select" class="form-input" aria-label="Cüz seç">${juzOptions}</select>
+          <button class="icon-btn-sm" data-action="huzur-step-juz" data-delta="1" type="button" title="Sonraki cüz">›</button>
+        </div>
+
+        <div class="zikir-chips" style="margin-bottom:10px;">${juzQuickChips}</div>
+
+        <section class="huzur-player-card">
+          ${renderNatureBackdropSVG(juzNum % 2 === 0 ? 'stars' : 'dawn')}
+          <div class="huzur-player-content">
+            <div class="huzur-player-top">
+              <div>
+                <span class="badge badge-gold">📚 ${juzNum}. Cüz • Sayfa ${juzMeta.startPage}–${juzMeta.endPage}</span>
+                <h2 class="huzur-player-title">${juzNum}. Cüz — ${escapeHTML(juzMeta.name)}</h2>
+                <p class="huzur-player-sub">
+                  ${
+                    audio.playMode === 'juz' && audio.juzNum === juzNum && audio.juzSurahNameTr
+                      ? `🔊 Çalıyor: ${escapeHTML(audio.juzSurahNameTr)} (${audio.juzAyahInSurah}. Ayet)`
+                      : `${escapeHTML(juzMeta.range)} • Mişârî el-Afâsî`
+                  }
+                </p>
+              </div>
+              <button
+                class="ruh-bookmark-btn ${isJuzSaved ? 'saved' : ''}"
+                data-action="toggle-huzur-bookmark"
+                data-bm-id="juz:${juzNum}"
+                data-bm-kind="cuz"
+                data-bm-title="${juzNum}. Cüz (${escapeHTML(juzMeta.name)})"
+                data-bm-sub="${escapeHTML(juzMeta.range)}"
+                data-bm-mood="${mood.id}"
+                type="button"
+              >${isJuzSaved ? '★ Kayıtlı' : '☆ Yer İmi'}</button>
+            </div>
+
+            <div class="huzur-audio-bar">
+              <div class="huzur-audio-progress" data-action="huzur-seek-bar" title="İlerlet">
+                <div class="huzur-audio-fill" style="width:${progressPct}%"></div>
+              </div>
+              <div class="huzur-audio-times">
+                <span>${formatAudioClock(audio.currentTime)}</span>
+                <span>${audio.duration > 0 ? formatAudioClock(audio.duration) : '--:--'}</span>
+              </div>
+            </div>
+
+            <div class="huzur-audio-controls">
+              <button class="huzur-ctrl-btn" data-action="huzur-prev-juz-ayah" type="button" title="Önceki ayet">⏮</button>
+              <button class="huzur-play-btn" data-action="huzur-toggle-juz-play" type="button" ${!loadedData ? 'disabled' : ''}>
+                ${audio.isLoading && audio.playMode === 'juz' ? '⏳ Yükleniyor...' : playingJuz ? '⏸ Duraklat' : '▶ Cüzü Dinle'}
+              </button>
+              <button class="huzur-ctrl-btn" data-action="huzur-next-juz-ayah" type="button" title="Sonraki ayet">⏭</button>
+            </div>
+
+            ${audio.error ? `<div class="huzur-audio-err">${escapeHTML(audio.error)}</div>` : ''}
+            <div class="huzur-bg-note">🔒 Ayetler art arda otomatik ilerler; ekran kapalıyken kilit ekranından kontrol edilebilir.</div>
+          </div>
+        </section>
+
+        ${natureAndReadCard}
+        ${juzBodyHtml}
+      `;
+    }
+
+    const playingThis = audio.playMode !== 'juz' && audio.isPlaying && audio.currentSurahId === activeSurah.id;
+    const progressPct = audio.duration > 0 ? Math.min(100, Math.round((audio.currentTime / audio.duration) * 100)) : 0;
+    const isSurahSaved = bookmarkSet.has(`surah:${activeSurah.id}`);
+
+    const surahChips = HUZUR_SURAHS.map(
+      (s) => `
+        <button class="zikir-chip ${s.id === activeSurah.id ? 'active' : ''}" data-action="huzur-select-surah" data-id="${s.id}" type="button">
+          ${escapeHTML(s.name)}
+        </button>`
+    ).join('');
+
+    const versesHtml = activeSurah.verses
+      .map(
+        (v) => `
+        <div class="huzur-verse-row">
+          <div class="huzur-verse-num">${v.num}</div>
+          <div class="huzur-verse-body huzur-font-${fontSize}">
+            <div class="huzur-verse-ar">${escapeHTML(v.ar)}</div>
+            ${showTranslit ? `<div class="huzur-verse-read">${escapeHTML(v.trRead)}</div>` : ''}
+            <div class="huzur-verse-tr">${escapeHTML(v.tr)}</div>
+          </div>
+        </div>`
+      )
+      .join('');
+
+    return `
+      ${innerTabs}
+      ${modeTabsHtml}
+      <div class="zikir-chips" style="margin-bottom:10px;">${surahChips}</div>
+
+      <section class="huzur-player-card">
+        ${renderNatureBackdropSVG(activeSurah.natureTheme)}
+        <div class="huzur-player-content">
+          <div class="huzur-player-top">
+            <div>
+              <span class="badge badge-gold">🌿 ${escapeHTML(activeSurah.natureLabel)}</span>
+              <h2 class="huzur-player-title">${escapeHTML(activeSurah.name)}</h2>
+              <p class="huzur-player-sub">${escapeHTML(activeSurah.subtitle)} • Mişârî el-Afâsî</p>
+            </div>
+            <button
+              class="ruh-bookmark-btn ${isSurahSaved ? 'saved' : ''}"
+              data-action="toggle-huzur-bookmark"
+              data-bm-id="surah:${activeSurah.id}"
+              data-bm-kind="sure"
+              data-bm-title="${escapeHTML(activeSurah.name)}"
+              data-bm-sub="${escapeHTML(activeSurah.subtitle)}"
+              data-bm-mood="${mood.id}"
+              type="button"
+            >${isSurahSaved ? '★ Kayıtlı' : '☆ Yer İmi'}</button>
+          </div>
+
+          <div class="huzur-audio-bar">
+            <div class="huzur-audio-progress" data-action="huzur-seek-bar" title="İlerlet">
+              <div class="huzur-audio-fill" style="width:${progressPct}%"></div>
+            </div>
+            <div class="huzur-audio-times">
+              <span>${formatAudioClock(audio.currentTime)}</span>
+              <span>${audio.duration > 0 ? formatAudioClock(audio.duration) : '--:--'}</span>
+            </div>
+          </div>
+
+          <div class="huzur-audio-controls">
+            <button class="huzur-ctrl-btn" data-action="huzur-prev-surah" type="button" title="Önceki sure">⏮</button>
+            <button class="huzur-play-btn" data-action="huzur-toggle-play" data-id="${activeSurah.id}" type="button">
+              ${audio.isLoading ? '⏳ Yükleniyor...' : playingThis ? '⏸ Duraklat' : '▶ Tilaveti Dinle'}
+            </button>
+            <button class="huzur-ctrl-btn" data-action="huzur-next-surah" type="button" title="Sonraki sure">⏭</button>
+          </div>
+
+          ${audio.error ? `<div class="huzur-audio-err">${escapeHTML(audio.error)}</div>` : ''}
+          <div class="huzur-bg-note">🔒 Ekran kapalıyken veya kilit ekranından ses kontrolü (MediaSession) desteklenir.</div>
+        </div>
+      </section>
+
+      ${natureAndReadCard}
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">📖 ${escapeHTML(activeSurah.name)} — Arapça &amp; Türkçe Meal</h3>
+            <p class="card-subtitle">Türkiye Diyanet Vakfı Meali • 100% ücretsiz çevrimdışı okuma</p>
+          </div>
+        </div>
+        <div class="huzur-verses-list">${versesHtml}</div>
+      </section>
+    `;
+  }
+
+  if (huzurSubTab === 'dua') {
+    const personalDuas = huzur.duaNotes || [];
+    const sortedCommunity = [...COMMUNITY_DUAS].sort((a, b) => (a.mood === mood.id ? -1 : b.mood === mood.id ? 1 : 0));
+
+    const personalHtml = personalDuas.length
+      ? personalDuas
+          .map((d) => {
+            const dm = getMoodById(d.mood);
+            const answered = d.status === 'answered';
+            return `
+              <div class="huzur-dua-card ${answered ? 'answered' : ''}">
+                <div class="huzur-dua-meta">
+                  <span class="badge badge-green">${dm.icon} ${escapeHTML(dm.shortLabel)}</span>
+                  <span class="badge ${answered ? 'badge-gold' : 'badge-muted'}">${answered ? '✨ Elhamdülillah Kabul' : '🤲 Duada'}</span>
+                </div>
+                <p class="huzur-dua-body">${escapeHTML(d.text)}</p>
+                <div class="huzur-dua-actions">
+                  <button class="btn btn-soft btn-sm" data-action="amin-personal-dua" data-id="${d.id}" type="button">🤲 Âmin (${formatNumber(d.aminCount || 1)})</button>
+                  <button class="btn btn-subtle btn-sm" data-action="toggle-dua-answered" data-id="${d.id}" type="button">${answered ? 'Tekrar Niyet Et' : '✓ Şükür / Kabul'}</button>
+                  <button class="btn btn-danger-soft btn-sm" data-action="delete-personal-dua" data-id="${d.id}" type="button">🗑</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : `<p class="card-subtitle">Henüz kişisel dua notun yok. Yukarıdan niyetini yazarak ilk duanı ekleyebilirsin.</p>`;
+
+    const communityHtml = sortedCommunity
+      .map((d) => {
+        const dm = getMoodById(d.mood);
+        const isAmined = aminedSet.has(d.id);
+        const count = d.baseAmin + (isAmined ? 1 : 0);
+        return `
+          <div class="huzur-dua-card">
+            <div class="huzur-dua-meta">
+              <span class="badge ${d.mood === mood.id ? 'badge-gold' : 'badge-green'}">${dm.icon} ${escapeHTML(dm.shortLabel)}</span>
+              <span class="huzur-dua-author">${escapeHTML(d.author)}</span>
+            </div>
+            <p class="huzur-dua-body">${escapeHTML(d.text)}</p>
+            <div class="huzur-dua-actions">
+              <button class="btn btn-sm ${isAmined ? 'btn-primary' : 'btn-soft'}" data-action="toggle-community-amin" data-id="${d.id}" type="button">
+                ${isAmined ? '✓ Âmin Dedin' : '🤲 Âmin De'} (${formatNumber(count)})
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      ${innerTabs}
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">✍️ Kişisel Dua Defterim</h2>
+            <p class="card-subtitle">Kalbinden geçen duaları kaydet, takip et ve şükret</p>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="huzur-dua-input">Duan veya Niyetin</label>
+          <textarea id="huzur-dua-input" class="form-input" rows="3" maxlength="400" placeholder="Allah’ım bana ve sevdiklerime..."></textarea>
+        </div>
+        <div class="huzur-dua-form-row">
+          <select id="huzur-dua-mood" class="form-input" aria-label="Dua ruh hali">
+            ${HUZUR_MOODS.map((m) => `<option value="${m.id}" ${m.id === mood.id ? 'selected' : ''}>${m.icon} ${escapeHTML(m.label)}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary" data-action="add-personal-dua" type="button">+ Dua Kaydet</button>
+        </div>
+        <div class="list-stack" style="margin-top:12px;">
+          ${personalHtml}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">🕌 Huzur Duahanesi (Ortak Dualar)</h2>
+            <p class="card-subtitle">Ruh haline göre sıralanan dualara tek dokunuşla Âmin diyerek katıl</p>
+          </div>
+        </div>
+        <div class="list-stack">
+          ${communityHtml}
+        </div>
+      </section>
+    `;
+  }
+
+  if (huzurSubTab === 'kissalar') {
+    const sortedStories = [...HUZUR_STORIES].sort((a, b) => (a.mood === mood.id ? -1 : b.mood === mood.id ? 1 : 0));
+    const storiesHtml = sortedStories
+      .map((st) => {
+        const sm = getMoodById(st.mood);
+        const saved = bookmarkSet.has(`story:${st.id}`);
+        return `
+          <div class="huzur-story-card ${st.mood === mood.id ? 'highlighted' : ''}">
+            <div class="huzur-story-head">
+              <div style="min-width:0;">
+                <div class="huzur-story-badges">
+                  <span class="badge ${st.mood === mood.id ? 'badge-gold' : 'badge-green'}">${sm.icon} ${escapeHTML(sm.shortLabel)}</span>
+                  <span class="badge badge-muted">${escapeHTML(st.source)}</span>
+                </div>
+                <h3 class="huzur-story-title">${st.icon} ${escapeHTML(st.title)}</h3>
+              </div>
+              <button
+                class="btn btn-sm ${saved ? 'btn-primary' : 'btn-subtle'}"
+                data-action="toggle-huzur-bookmark"
+                data-bm-id="story:${st.id}"
+                data-bm-kind="kissa"
+                data-bm-title="${escapeHTML(st.title)}"
+                data-bm-sub="${escapeHTML(st.lesson)}"
+                data-bm-mood="${st.mood}"
+                type="button"
+              >${saved ? '★' : '☆'}</button>
+            </div>
+            <p class="huzur-story-summary">${escapeHTML(st.summary)}</p>
+            <div class="huzur-story-lesson">💡 <strong>Ders:</strong> ${escapeHTML(st.lesson)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const bookmarksHtml = bookmarks.length
+      ? bookmarks
+          .map((bm) => {
+            const bmMood = getMoodById(bm.mood);
+            return `
+              <div class="list-item">
+                <div class="list-item-main">
+                  <div class="list-item-title">
+                    <span>★ ${escapeHTML(bm.title)}</span>
+                    <span class="badge badge-green">${bmMood.icon} ${escapeHTML(bmMood.shortLabel)}</span>
+                  </div>
+                  <div class="list-item-sub">${escapeHTML(bm.sub)}</div>
+                </div>
+                <button class="btn btn-danger-soft btn-sm" data-action="toggle-huzur-bookmark" data-bm-id="${escapeHTML(bm.id)}" type="button">Kaldır</button>
+              </div>
+            `;
+          })
+          .join('')
+      : `<p class="card-subtitle">Beğendiğin ayet, sure veya kıssalardaki ☆ Yer İmi butonuna basarak burada toplayabilirsin.</p>`;
+
+    return `
+      ${innerTabs}
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">📜 Kıssalar, Peygamber Hikâyeleri &amp; Hadisler</h2>
+            <p class="card-subtitle">${mood.icon} ${escapeHTML(mood.shortLabel)} hissine uygun içerikler üstte gösterilir</p>
+          </div>
+        </div>
+        <div class="list-stack">${storiesHtml}</div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">⭐ Kaydettiğim Yer İmleri (${bookmarks.length})</h2>
+            <p class="card-subtitle">İstediğin zaman geri dönüp okuyacağın manevi notlar</p>
+          </div>
+        </div>
+        <div class="list-stack">${bookmarksHtml}</div>
+      </section>
+    `;
+  }
+
+  // Varsayılan Alt Sekme: ✨ His & Bugünün Akışı ('kesfet')
+  const moodPills = HUZUR_MOODS.map(
+    (m) => `
+      <button class="ruh-mood-pill ${m.id === mood.id ? 'active' : ''}" data-action="set-huzur-mood" data-id="${m.id}" type="button">
+        <span>${m.icon}</span>
+        <span>${escapeHTML(m.label)}</span>
+      </button>`
+  ).join('');
+
+  const recSurah = HUZUR_SURAHS.find((s) => s.id === mood.recommendedSurahId) || HUZUR_SURAHS[0];
+  const recZikir = allZikirs.find((z) => z.id === mood.recommendedZikirId) || allZikirs[0];
+  const moodVersesHtml = mood.verses
+    .map((v) => {
+      const saved = bookmarkSet.has(`verse:${v.id}`);
+      return `
+        <div class="huzur-mood-verse huzur-font-${fontSize}">
+          <div class="huzur-verse-head">
+            <span class="badge badge-gold">${escapeHTML(v.ref)}</span>
+            <button
+              class="ruh-bookmark-btn ${saved ? 'saved' : ''}"
+              data-action="toggle-huzur-bookmark"
+              data-bm-id="verse:${escapeHTML(v.id)}"
+              data-bm-kind="ayet"
+              data-bm-title="${escapeHTML(v.ref)}"
+              data-bm-sub="${escapeHTML(v.tr)}"
+              data-bm-mood="${mood.id}"
+              type="button"
+            >${saved ? '★ Kayıtlı' : '☆ Yer İmi'}</button>
+          </div>
+          <div class="ruh-arabic">${escapeHTML(v.ar)}</div>
+          ${showTranslit ? `<div class="huzur-verse-read light">${escapeHTML(v.trRead)}</div>` : ''}
+          <p class="ruh-tr">“${escapeHTML(v.tr)}”</p>
+          <div class="huzur-verse-note">🕊️ ${escapeHTML(v.note)}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    ${innerTabs}
+
+    <section class="card">
+      <div class="card-header" style="margin-bottom:8px;">
+        <div>
+          <h2 class="card-title">🌿 Hisse Göre Keşif</h2>
+          <p class="card-subtitle">Şu an nasıl hissediyorsun? Sana uygun ayet ve adımı seç</p>
+        </div>
+      </div>
+      <div class="ruh-mood-strip">${moodPills}</div>
+    </section>
+
+    <section class="huzur-mood-hero" style="background:${mood.gradient};">
+      <div class="huzur-hero-head">
+        <div>
+          <span class="badge badge-gold">${mood.icon} ${escapeHTML(mood.label)}</span>
+          <h2 class="huzur-hero-title">${escapeHTML(mood.title)}</h2>
+          <p class="huzur-hero-sub">${escapeHTML(mood.subtitle)}</p>
+        </div>
+      </div>
+
+      <div class="huzur-mood-verses">${moodVersesHtml}</div>
+
+      <div class="ruh-mini-dua" style="margin-top:10px;">
+        <div style="font-weight:800;color:#F4CC6E;margin-bottom:4px;">🤲 ${escapeHTML(mood.dua.title)}</div>
+        <div style="font-size:1.05rem;line-height:1.5;margin-bottom:4px;color:#FFF;">${escapeHTML(mood.dua.ar)}</div>
+        <div>${escapeHTML(mood.dua.tr)}</div>
+      </div>
+
+      <div class="ruh-step-tip" style="margin-top:10px;">
+        <span>💡 <strong>Manevi Adım:</strong> ${escapeHTML(mood.dailyStep)}</span>
+      </div>
+
+      <div class="ruh-stage-actions" style="margin-top:12px;">
+        <button class="ruh-action-btn primary" data-action="set-huzur-subtab" data-subtab="kuran" data-surah="${recSurah.id}" type="button">
+          🎧 ${escapeHTML(recSurah.name)} Dinle
+        </button>
+        <button class="ruh-action-btn" data-action="open-mood-zikir" data-id="${recZikir ? recZikir.id : 'tesbihat'}" type="button">
+          📿 ${escapeHTML(recZikir ? recZikir.title : 'Zikirmatik')}
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">🌱 Bugünün 3 Manevi Adımı</h2>
+          <p class="card-subtitle">Günde birkaç dakikalık düzenli ruhsal ritim • <strong>${stepDoneCount}/3</strong> tamamlandı</p>
+        </div>
+        <span class="badge ${stepDoneCount === 3 ? 'badge-gold' : 'badge-green'}">${stepDoneCount === 3 ? '✨ Tamamlandı' : `${stepDoneCount}/3`}</span>
+      </div>
+
+      <div class="huzur-flow-list">
+        <button class="huzur-flow-item ${stepsToday.ayet ? 'done' : ''}" data-action="toggle-huzur-step" data-step="ayet" type="button">
+          <span class="huzur-flow-check">${stepsToday.ayet ? '✓' : '1'}</span>
+          <div class="huzur-flow-body">
+            <div class="huzur-flow-title">Günün Ayeti (${escapeHTML(dailyFlow.verse.ref)})</div>
+            <div class="huzur-flow-desc">“${escapeHTML(dailyFlow.verse.tr)}”</div>
+          </div>
+        </button>
+
+        <button class="huzur-flow-item ${stepsToday.dua ? 'done' : ''}" data-action="toggle-huzur-step" data-step="dua" type="button">
+          <span class="huzur-flow-check">${stepsToday.dua ? '✓' : '2'}</span>
+          <div class="huzur-flow-body">
+            <div class="huzur-flow-title">Günün Duası (${escapeHTML(dailyFlow.dua.title)})</div>
+            <div class="huzur-flow-desc">${escapeHTML(dailyFlow.dua.tr)}</div>
+          </div>
+        </button>
+
+        <button class="huzur-flow-item ${stepsToday.kissa ? 'done' : ''}" data-action="toggle-huzur-step" data-step="kissa" type="button">
+          <span class="huzur-flow-check">${stepsToday.kissa ? '✓' : '3'}</span>
+          <div class="huzur-flow-body">
+            <div class="huzur-flow-title">Günün Kıssası: ${escapeHTML(dailyFlow.story.title)}</div>
+            <div class="huzur-flow-desc">${escapeHTML(dailyFlow.story.lesson)}</div>
+          </div>
+        </button>
+      </div>
+    </section>
+  `;
+}
+
 // 5. DİĞER EKRANI (İstatistik | Mübarek Günler | Duvar Kağıdı | Ayarlar)
-export function renderMore(state, summary, { moreSubTab, authState, widgetState }) {
+export function renderMore(state, summary, { moreSubTab, authState, widgetState, weeklyReport }) {
   const subTabs = `
     <div class="segmented">
       <button class="seg-btn ${moreSubTab === 'stats' ? 'active' : ''}" data-action="set-more-subtab" data-subtab="stats" type="button">İstatistik</button>
@@ -1397,7 +2785,7 @@ export function renderMore(state, summary, { moreSubTab, authState, widgetState 
         <div class="card-header">
           <div>
             <h2 class="card-title">Yaklaşan Mübarek Gün ve Geceler</h2>
-            <p class="card-subtitle">Hicri takvime göre otomatik hesaplanır</p>
+            <p class="card-subtitle">Hicri takvime göre otomatik hesaplanır (rü’yet farkıyla ±1 gün değişebilir)</p>
           </div>
         </div>
         <div class="list-stack">
@@ -1415,15 +2803,119 @@ export function renderMore(state, summary, { moreSubTab, authState, widgetState 
     return `${subTabs}${renderSettings(state, authState)}`;
   }
 
-  return `${subTabs}${renderStats(state, summary)}`;
+  return `${subTabs}${renderStats(state, summary, weeklyReport)}`;
 }
 
 // İSTATİSTİK İÇERİĞİ
-export function renderStats(state, summary) {
+export function renderStats(state, summary, weeklyReport = null) {
   const activePrayers = getActivePrayers(state.settings.includeVitir);
   const eta = estimateFinishDate(summary.totalPrayerDebt, state.settings.dailyKazaGoal);
   const streak = computeStreak(state.logs, state.prayers.daily);
   const maxDebt = Math.max(1, ...activePrayers.map((p) => state.prayers.debt[p.key] || 0));
+
+  const weeklyCardHtml = weeklyReport
+    ? (() => {
+        const trendIcon = weeklyReport.trendPct > 0 ? '▲' : weeklyReport.trendPct < 0 ? '▼' : '•';
+        const trendText =
+          weeklyReport.trendPct > 0
+            ? `+${weeklyReport.trendPct}% geçen haftaya göre`
+            : weeklyReport.trendPct < 0
+            ? `${weeklyReport.trendPct}% geçen haftaya göre`
+            : `${weeklyReport.activeDays7d}/7 aktif gün`;
+        const trendCls =
+          weeklyReport.trendPct > 0 ? 'up' : weeklyReport.trendPct < 0 ? 'down' : 'flat';
+
+        const cols = (weeklyReport.days || [])
+          .map((d) => {
+            const hPct = d.done > 0 ? Math.max(12, d.pct) : 5;
+            const badges = `${d.teheccutDone ? '🌙' : ''}${d.kuslukDone ? '☀️' : ''}${d.fastDone ? '✨' : ''}`;
+            const isFull = d.done >= d.total && d.total > 0;
+            return `
+              <div class="weekly-bar-col ${d.isToday ? 'today' : ''} ${isFull ? 'full' : ''}" title="${d.date}: ${d.done}/${d.total} vakit">
+                <span class="weekly-bar-badges">${badges || '·'}</span>
+                <span class="weekly-bar-frac">${d.done}/${d.total}</span>
+                <div class="weekly-bar-track">
+                  <div class="weekly-bar-fill ${isFull ? 'full' : ''}" style="height:${hPct}%;opacity:${d.done > 0 ? '1' : '0.26'};"></div>
+                </div>
+                <span class="weekly-bar-lbl">${d.shortLabel}</span>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <section class="card weekly-pro-card">
+            <div class="weekly-hero-banner">
+              <div class="weekly-hero-top">
+                <div style="min-width:0;">
+                  <div class="weekly-hero-kicker">📊 HAFTALIK İBADET KARNESİ</div>
+                  <div class="weekly-hero-grade">${weeklyReport.gradeEmoji} ${escapeHTML(weeklyReport.gradeLabel)}</div>
+                  <div class="weekly-hero-sub">Son 7 gün namaz istikrarı: <strong>%${weeklyReport.prayerPct}</strong> (${weeklyReport.totalPrayersDone}/${weeklyReport.totalPrayersPossible} vakit)</div>
+                </div>
+                <div class="weekly-score-badge">
+                  <div class="weekly-score-num">${weeklyReport.weeklyScore}</div>
+                  <div class="weekly-score-lbl">PUAN</div>
+                </div>
+              </div>
+
+              <div class="weekly-hero-pills">
+                <span class="weekly-trend-pill ${trendCls}">${trendIcon} ${escapeHTML(trendText)}</span>
+                <span class="weekly-trend-pill flat">🏆 ${weeklyReport.perfectDays7d} Tam Gün</span>
+                ${weeklyReport.bestDay ? `<span class="weekly-trend-pill flat">⭐ En İyi: ${weeklyReport.bestDay.shortLabel} (%${weeklyReport.bestDay.pct})</span>` : ''}
+              </div>
+
+              <div class="weekly-encourage-box">${escapeHTML(weeklyReport.encouragementMsg)}</div>
+            </div>
+
+            <div class="weekly-chart">${cols}</div>
+            <div style="font-size:0.68rem;color:var(--text-muted);text-align:center;margin-bottom:12px;">
+              🌙 Teheccüt &nbsp;•&nbsp; ☀️ Kuşluk &nbsp;•&nbsp; ✨ Oruç &nbsp;•&nbsp; Bugün altın çerçeveyle işaretli
+            </div>
+
+            <div class="weekly-metrics-grid">
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">🕌 Vakit Namazı</div>
+                <div class="weekly-metric-val">${weeklyReport.totalPrayersDone}/${weeklyReport.totalPrayersPossible}</div>
+                <div class="weekly-metric-sub">${weeklyReport.mosque7d > 0 ? `${weeklyReport.mosque7d} cemaatle` : `%${weeklyReport.prayerPct} istikrar`}</div>
+              </div>
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">✅ Kılınan Kaza</div>
+                <div class="weekly-metric-val">${formatNumber(weeklyReport.kazaPrayed7d)} vakit</div>
+                <div class="weekly-metric-sub">Son 7 günde</div>
+              </div>
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">🌌 Teheccüt</div>
+                <div class="weekly-metric-val">${weeklyReport.teheccutNights7d} gece</div>
+                <div class="weekly-metric-sub">${weeklyReport.teheccutRakats7d} rekât seher</div>
+              </div>
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">☀️ Kuşluk (Duhâ)</div>
+                <div class="weekly-metric-val">${weeklyReport.kuslukDays7d} gün</div>
+                <div class="weekly-metric-sub">${weeklyReport.kuslukRakats7d} rekât duhâ</div>
+              </div>
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">📿 Çekilen Zikir</div>
+                <div class="weekly-metric-val">${formatNumber(weeklyReport.zikir7d)}</div>
+                <div class="weekly-metric-sub">7 günlük toplam</div>
+              </div>
+              <div class="weekly-metric-box">
+                <div class="weekly-metric-top">🌙 Tutulan Oruç</div>
+                <div class="weekly-metric-val">${weeklyReport.fasts7d} gün</div>
+                <div class="weekly-metric-sub">${weeklyReport.activeDays7d}/7 aktif gün</div>
+              </div>
+            </div>
+
+            <div class="weekly-tip-box">
+              💡 ${escapeHTML(weeklyReport.smartTip)}
+            </div>
+
+            <button class="btn btn-primary btn-block" data-action="share-weekly-report" type="button">
+              📤 Haftalık Karneyi Paylaş / İndir (PNG)
+            </button>
+          </section>
+        `;
+      })()
+    : '';
 
   const bars = activePrayers
     .map((p) => {
@@ -1467,6 +2959,7 @@ export function renderStats(state, summary) {
           .join('');
 
   return `
+    ${weeklyCardHtml}
     <div class="mini-grid">
       <div class="mini-card">
         <div class="mini-card-label">Aktif Seri</div>
@@ -1546,10 +3039,29 @@ export function renderSettings(state, authState) {
           <div style="font-weight:800;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHTML(user.name)}</div>
           <div style="font-size:0.76rem;opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHTML(user.email)}</div>
           <div style="margin-top:5px;">
-            <span class="badge ${user.isCloud ? 'badge-green' : 'badge-gold'}">
-              ${user.isCloud ? '☁️ Bulut Senkronize' : '💾 Yerel Hesap'}
+            <span class="badge ${
+              !user.isCloud
+                ? 'badge-gold'
+                : authState.syncStatus === 'error'
+                ? 'badge-gold'
+                : 'badge-green'
+            }">
+              ${
+                !user.isCloud
+                  ? '💾 Yalnızca Bu Cihazda Kayıtlı'
+                  : authState.syncStatus === 'error'
+                  ? `⚠️ Bulut Hatası (${escapeHTML(authState.cloudErrorCode || 'senkronizasyon')})`
+                  : authState.syncStatus === 'syncing'
+                  ? '⏳ Buluta Kaydediliyor...'
+                  : '☁️ Bulut Senkronize'
+              }
             </span>
           </div>
+          ${
+            user.isCloud && authState.syncStatus === 'error'
+              ? `<div style="font-size:0.72rem;color:#fca5a5;margin-top:4px;">Buluta yazılamadı; verileriniz bu cihazda tutuluyor. Firebase Firestore kurallarını kontrol edin.</div>`
+              : ''
+          }
         </div>
       </div>
       <div class="btn-row">
@@ -1636,10 +3148,10 @@ export function renderSettings(state, authState) {
       <div class="setting-row">
         <div class="setting-info">
           <strong>Hatırlatıcıları Aktif Et</strong>
-          <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Bildirim izni aktif' : 'Bildirim izni için açıp onaylayın'}</span>
+          <span>${'Notification' in window && Notification.permission === 'granted' && s.remindersEnabled ? '🔔 Bildirim izni aktif' : 'Açmak için dokunun ve tarayıcı iznini onaylayın'}</span>
         </div>
         <label class="switch">
-          <input type="checkbox" data-setting="remindersEnabled" ${s.remindersEnabled ? 'checked' : ''} />
+          <input type="checkbox" data-setting="remindersEnabled" ${s.remindersEnabled && (!('Notification' in window) || Notification.permission === 'granted') ? 'checked' : ''} />
           <span class="slider"></span>
         </label>
       </div>
@@ -1660,6 +3172,17 @@ export function renderSettings(state, authState) {
       <div class="btn-row" style="margin-top:12px;">
         <button class="btn btn-primary btn-sm" data-action="enable-reminders" type="button">🔔 Bildirim İzni Ver</button>
         <button class="btn btn-soft btn-sm" data-action="test-sweet-reminder" type="button">✨ Örnek Uyarı Gönder</button>
+      </div>
+
+      <div class="setting-row" style="margin-top:12px;">
+        <div class="setting-info">
+          <strong>🔔 Vakit Girince Yumuşak Uyarı Sesi</strong>
+          <span>Uygulama açıkken vakit girdiğinde kısa bir huzur çanı çalar</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-setting="prayerSoundAlert" ${s.prayerSoundAlert ? 'checked' : ''} />
+          <span class="slider"></span>
+        </label>
       </div>
 
       <div class="setting-row" style="margin-top:12px;">
@@ -1722,6 +3245,12 @@ export function renderSettings(state, authState) {
       <button class="btn btn-soft btn-block" data-action="open-install-guide" type="button">
         📱 Android &amp; iOS Kurulum Rehberi
       </button>
+      <button class="btn btn-subtle btn-block" data-action="open-onboarding" style="margin-top:8px;" type="button">
+        ✨ Hızlı Kullanım Rehberi
+      </button>
+      <a class="btn btn-subtle btn-block" href="./privacy.html" target="_blank" rel="noopener" style="margin-top:8px;text-decoration:none;">
+        🔒 Gizlilik Politikası
+      </a>
     </section>
 
     <section class="card">
@@ -1869,8 +3398,9 @@ function buildLockDockMarkup({ snap, cfg, glassFill, interactive = true, selecte
 }
 
 export function renderWidgetStudio(state, summary, widgetState) {
-  const { w, s, cfg, snap, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
+  const { w, s, cfg, snap, theme, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
   const studioTab = w.studioTab || 'widgets';
+  const backdropSvg = w.customImageUrl ? '' : renderLockBackdropSVG(theme);
   const blocksHtml = buildLockDockMarkup({
     snap,
     cfg,
@@ -1907,13 +3437,35 @@ export function renderWidgetStudio(state, summary, widgetState) {
     `;
   }).join('');
 
-  const clockButtons = CLOCK_STYLES.map((c) => `
-    <button class="chip ${cfg.clockStyle === c.id ? 'active' : ''}" data-action="set-widget-clock" data-clock-id="${c.id}" type="button">${escapeHTML(c.label)}</button>
-  `).join('');
+  const clockButtons = CLOCK_STYLES.map((c) => {
+    const isAct = cfg.clockStyle === c.id;
+    return `
+      <button class="studio-choice-btn ${isAct ? 'active' : ''}" data-action="set-widget-clock" data-clock-id="${c.id}" type="button">
+        <span class="studio-choice-main">
+          <span class="studio-choice-preview" style="font-weight:${c.weight};color:${c.color};">05:42</span>
+          <span class="studio-choice-label">${escapeHTML(c.label)}</span>
+        </span>
+        <span class="studio-choice-check">✓</span>
+      </button>
+    `;
+  }).join('');
 
-  const inlineButtons = INLINE_MODES.map((m) => `
-    <button class="chip ${cfg.inlineMode === m.id ? 'active' : ''}" data-action="set-widget-inline" data-inline-id="${m.id}" type="button">${escapeHTML(m.label)}</button>
-  `).join('');
+  const inlineIcons = { prayer: '🕌', teheccut: '🌙', hijri: '📅', none: '🚫' };
+  const inlineButtons = INLINE_MODES.map((m) => {
+    const isAct = cfg.inlineMode === m.id;
+    return `
+      <button class="studio-choice-btn ${isAct ? 'active' : ''}" data-action="set-widget-inline" data-inline-id="${m.id}" type="button">
+        <span class="studio-choice-main">
+          <span class="studio-choice-icon">${inlineIcons[m.id] || '✨'}</span>
+          <span class="studio-choice-label">${escapeHTML(m.label)}</span>
+        </span>
+        <span class="studio-choice-check">✓</span>
+      </button>
+    `;
+  }).join('');
+
+  const dockPosZone = cfg.dockOffsetY > 95 ? 'bottom' : (cfg.dockOffsetY >= 35 ? 'mid' : 'top');
+  const dockPosText = dockPosZone === 'bottom' ? 'Alt Bölge' : (dockPosZone === 'mid' ? 'Orta Bölge' : 'Saat Altı');
 
   const hintText =
     w.selectedSlot !== null && w.selectedSlot !== undefined
@@ -1949,23 +3501,13 @@ export function renderWidgetStudio(state, summary, widgetState) {
           <span class="slider"></span>
         </label>
       </div>
-      <div class="setting-row">
-        <div class="setting-info">
-          <strong>Saati PNG Görseline Göm</strong>
-          <span>iOS/Android kendi saatini gösterdiği için kapalı önerilir</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" data-widget-cfg="embedClock" ${cfg.embedClock ? 'checked' : ''} />
-          <span class="slider"></span>
-        </label>
-      </div>
     `;
   } else if (studioTab === 'theme') {
     tabPanelHtml = `
       <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:8px;">Hazır Temalar</div>
       <div class="chip-row">${themeButtons}</div>
 
-      <div class="btn-row" style="margin-top:10px;">
+      <div class="btn-row" style="margin-top:12px;">
         <button class="btn btn-soft btn-sm" data-action="upload-widget-bg" type="button">🖼️ Kendi Fotoğrafını Seç</button>
         ${w.customImageUrl ? `<button class="btn btn-subtle btn-sm" data-action="clear-widget-bg" type="button">✕ Fotoğrafı Kaldır</button>` : ''}
       </div>
@@ -1976,7 +3518,7 @@ export function renderWidgetStudio(state, summary, widgetState) {
         <div style="margin-top:12px;">
           <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
             <span>Fotoğraf Dikey Hizası</span>
-            <span>%${cfg.bgPosY}</span>
+            <span id="studio-bgpos-label">%${cfg.bgPosY}</span>
           </div>
           <div class="lock-slider-row">
             <span style="font-size:0.7rem;color:var(--text-muted);">Üst</span>
@@ -1990,7 +3532,7 @@ export function renderWidgetStudio(state, summary, widgetState) {
       <div style="margin-top:12px;">
         <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
           <span>Cam Kart Şeffaflığı</span>
-          <span>%${Math.round(cfg.glassOpacity * 100)}</span>
+          <span id="studio-glass-label">%${Math.round(cfg.glassOpacity * 100)}</span>
         </div>
         <div class="lock-slider-row">
           <span style="font-size:0.7rem;color:var(--text-muted);">Saydam</span>
@@ -2001,25 +3543,62 @@ export function renderWidgetStudio(state, summary, widgetState) {
     `;
   } else {
     tabPanelHtml = `
-      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Önizleme Saat Stili</div>
-      <div class="chip-row" style="margin-bottom:12px;">${clockButtons}</div>
-
-      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Saat Üstü Bilgi Satırı</div>
-      <div class="chip-row" style="margin-bottom:12px;">${inlineButtons}</div>
-
-      <div style="margin-top:6px;">
-        <div style="display:flex;justify-content:space-between;font-size:0.76rem;font-weight:700;">
-          <span>Araçların Dikey Konumu</span>
-          <span>${cfg.dockOffsetY > 60 ? 'Alt Bölge' : 'Saat Altı'}</span>
-        </div>
-        <div class="lock-slider-row">
-          <span style="font-size:0.7rem;color:var(--text-muted);">Üst</span>
-          <input type="range" min="-20" max="160" value="${cfg.dockOffsetY}" data-widget-range="dockOffsetY" />
-          <span style="font-size:0.7rem;color:var(--text-muted);">Alt</span>
+      <div class="studio-section-card">
+        <div class="studio-loc-bar">
+          <div>
+            <div class="studio-section-title">📍 Vakit Konumu</div>
+            <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:2px;font-weight:650;">${escapeHTML(snap.info.locationLabel)}</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-soft btn-sm" data-action="open-city-picker" type="button">Şehir Seç</button>
+            <button class="btn btn-subtle btn-sm" data-action="detect-city" title="GPS ile konumu bul" type="button">🧭 GPS</button>
+          </div>
         </div>
       </div>
 
-      <button class="btn btn-subtle btn-sm" style="margin-top:12px;" data-action="reset-widget-config" type="button">↺ Varsayılan Düzene Sıfırla</button>
+      <div class="studio-section-card">
+        <div class="studio-section-head">
+          <span class="studio-section-title">Önizleme Saat Stili</span>
+          <span class="studio-section-badge">${escapeHTML(clkStyle.label)}</span>
+        </div>
+        <div class="studio-option-grid">${clockButtons}</div>
+        <div class="setting-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+          <div class="setting-info">
+            <strong>Saati PNG Görseline Göm</strong>
+            <span>iOS/Android kendi saatini gösterdiği için yalnızca saat dahil görsel istiyorsanız açın</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-widget-cfg="embedClock" ${cfg.embedClock ? 'checked' : ''} />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="studio-section-card">
+        <div class="studio-section-head">
+          <span class="studio-section-title">Saat Üstü Bilgi Satırı</span>
+        </div>
+        <div class="studio-option-grid">${inlineButtons}</div>
+      </div>
+
+      <div class="studio-section-card">
+        <div class="studio-section-head">
+          <span class="studio-section-title">Araçların Ekrandaki Dikey Konumu</span>
+          <span id="studio-dock-pos-label" class="studio-section-badge">${dockPosText}</span>
+        </div>
+        <div class="studio-pos-presets">
+          <button class="chip ${dockPosZone === 'top' ? 'active' : ''}" data-action="set-widget-dock-pos" data-offset="-10" type="button">⬆️ Saat Altı</button>
+          <button class="chip ${dockPosZone === 'mid' ? 'active' : ''}" data-action="set-widget-dock-pos" data-offset="65" type="button">⏺️ Orta</button>
+          <button class="chip ${dockPosZone === 'bottom' ? 'active' : ''}" data-action="set-widget-dock-pos" data-offset="140" type="button">⬇️ Alt Bölge</button>
+        </div>
+        <div class="lock-slider-row">
+          <span style="font-size:0.7rem;color:var(--text-muted);font-weight:650;">Üst</span>
+          <input type="range" min="-20" max="160" value="${cfg.dockOffsetY}" data-widget-range="dockOffsetY" />
+          <span style="font-size:0.7rem;color:var(--text-muted);font-weight:650;">Alt</span>
+        </div>
+      </div>
+
+      <button class="btn btn-sm studio-reset-btn" data-action="reset-widget-config" type="button">↺ Varsayılan Düzene Sıfırla</button>
     `;
   }
 
@@ -2034,6 +3613,7 @@ export function renderWidgetStudio(state, summary, widgetState) {
 
       <div class="lock-studio-stage">
         <div id="lock-phone-shell" class="lock-phone-shell" style="${bgStyle}">
+          ${backdropSvg}
           <div>
             <div class="lock-status-bar">
               <span>İbadet Takip</span>
@@ -2124,13 +3704,15 @@ export function renderWidgetStudio(state, summary, widgetState) {
 }
 
 export function renderLiveLockScreenOverlay(state, summary, widgetState) {
-  const { cfg, snap, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
+  const { w, cfg, snap, theme, clkStyle, glassFill, bgStyle } = buildLockStyleContext(state, summary, widgetState);
+  const backdropSvg = w.customImageUrl ? '' : renderLockBackdropSVG(theme);
   const now = new Date();
   const fullClockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   const blocksHtml = buildLockDockMarkup({ snap, cfg, glassFill, interactive: false });
 
   return `
     <div class="live-lockscreen-overlay" style="${bgStyle}">
+      ${backdropSvg}
       <div class="live-lockscreen-inner">
         <div>
           <div class="lock-status-bar" style="font-size:0.74rem;">
@@ -2179,16 +3761,16 @@ export function renderApplyLockScreenModal({ previewUrl, isNativeBridge, canShar
           : ''
       }
 
-      <button id="btn-apply-live-mode" class="btn btn-primary btn-block" type="button">
+      <button id="btn-apply-download-png" class="btn ${canShare ? 'btn-primary' : 'btn-gold'} btn-block" type="button">
+        ⬇️ Duvar Kağıdını İndir (1170×2532 PNG)
+      </button>
+
+      <button id="btn-apply-live-mode" class="btn btn-soft btn-block" type="button">
         ✨ Canlı Dinamik Bekleme Ekranını Aç
       </button>
 
-      <button id="btn-apply-lockbar" class="btn btn-soft btn-block" type="button">
-        ${isLockBarOn ? '🔄 Kilit Ekranı Sabit Vakit Çubuğunu Güncelle ✓' : '📌 Kilit Ekranı Sabit Vakit Çubuğunu Aç'}
-      </button>
-
-      <button id="btn-apply-download-png" class="btn btn-subtle btn-block" type="button">
-        ⬇️ 1170×2532 PNG Olarak Kaydet
+      <button id="btn-apply-lockbar" class="btn btn-subtle btn-block" type="button">
+        ${isLockBarOn ? '🔄 Kilit Ekranı Bildirim Çubuğunu Güncelle ✓' : '🔔 Kilit Ekranı Vakit Bildirim Çubuğunu Aç'}
       </button>
 
       <div style="background:var(--bg-subtle);border-radius:12px;padding:10px 12px;font-size:0.75rem;color:var(--text-muted);line-height:1.45;">
@@ -2229,8 +3811,10 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
     return `<button class="chip ${active ? 'active' : ''}" data-action="set-teheccut-wake-mode" data-mode="${m.id}" type="button">${escapeHTML(m.label)}</button>`;
   }).join('');
 
+  const activeTone = normalizeTeheccutTone(s.teheccutTone);
+  const customAudioMeta = getCustomTeheccutAudioMeta();
   const toneChips = TEHECCUT_TONES.map((tn) => {
-    const active = (s.teheccutTone || 'ney_chime') === tn.id;
+    const active = activeTone === tn.id;
     return `<button class="chip ${active ? 'active' : ''}" data-action="set-teheccut-tone" data-tone="${tn.id}" type="button">${escapeHTML(tn.label)}</button>`;
   }).join('');
 
@@ -2246,11 +3830,11 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
     .map((d) => {
       const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
       return `
-        <div class="${cls}" title="${d.iso}">
+        <button class="${cls}" data-action="toggle-teheccut-day" data-date="${d.iso}" title="${d.iso} — İşaretlemek için dokun" type="button">
           <span class="teheccut-day-lbl">${d.shortLabel}</span>
           <span class="teheccut-day-icon">${d.done ? '🌙' : (d.isToday ? '•' : '·')}</span>
           <span style="font-size:0.56rem;opacity:0.7;">${d.done ? `${d.rakats}r` : d.dayNum}</span>
-        </div>
+        </button>
       `;
     })
     .join('');
@@ -2337,75 +3921,10 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
       </div>
 
       <div class="btn-row">
-        <button class="btn btn-gold" data-action="start-teheccut-nightstand" type="button">🌙 Başucu Uyandırma Modu</button>
-        <button class="btn btn-soft" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="download-teheccut-ics" type="button">📅 Takvim Alarmı (.ics)</button>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">Uyanış Saati &amp; Uyandırma Sesi</h2>
-          <p class="card-subtitle">Telefonunuzu yatağınıza koyduğunuzda veya takvime alarm eklediğinizde kullanılır</p>
-        </div>
-      </div>
-
-      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Uyanış Zamanı (${info.targetWakeStr})</div>
-      <div class="chip-row" style="margin-bottom:12px;">${wakeChips}</div>
-
-      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Yumuşak Uyandırma Sesi</div>
-      <div class="chip-row" style="margin-bottom:10px;">${toneChips}</div>
-
-      <div class="btn-row">
-        <button class="btn btn-soft btn-sm" data-action="test-teheccut-tone" type="button">🔊 Alarm Sesini Test Et</button>
-        <button class="btn btn-subtle btn-sm" data-action="download-teheccut-ics" type="button">⏰ Kapalıyken Çalsın (.ics İndir)</button>
-      </div>
-      <p class="form-hint" style="margin:8px 0 0;">
-        Not: Tarayıcılar ekran tamamen kilitliyken ses çalmayı kısıtlayabildiği için, uyurken <strong>Başucu Modunu</strong> açık bırakabilir veya tek dokunuşla <strong>Takvim Alarmı (.ics)</strong> indirip telefonun kendi alarmına bağlayabilirsiniz.
-      </p>
-    </section>
-
-    <section class="card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">Teşvik Edici Teheccüt Bildirimleri</h2>
-          <p class="card-subtitle">Erken uyku niyeti, seher vakti uyanış ve imsak son fırsat çağrıları</p>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <strong>Teheccüt Bildirimlerini Aktif Et</strong>
-          <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Sistem bildirim izni açık' : 'Bildirim izni vermek için açıp onaylayın'}</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" data-setting="teheccutEnabled" ${s.teheccutEnabled ? 'checked' : ''} />
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <strong>Akşam Erken Uyku &amp; Niyet Bildirimi</strong>
-          <span>Önerilen uyku saatinde (${info.suggestedSleepStr}) kalbi hazırlayan hatırlatma</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" data-setting="teheccutSleepReminder" ${s.teheccutSleepReminder !== false ? 'checked' : ''} />
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:12px 0 6px;">Bildirim Senaryosu Önizle &amp; Test Et</div>
-      <div class="chip-row">${notifPreviewTabs}</div>
-
-      <div class="teheccut-notif-preview">
-        <div style="font-size:0.86rem;font-weight:800;">${escapeHTML(preview.title)}</div>
-        <div style="font-size:0.8rem;color:var(--text-muted);margin-top:4px;line-height:1.45;">${escapeHTML(preview.body)}</div>
-      </div>
-
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" data-action="send-teheccut-sample" data-kind="${escapeHTML(t.previewKind || 'wake_call')}" type="button">🔔 Bu Bildirimi Şimdi Gönder</button>
-        <button class="btn btn-soft btn-sm" data-action="enable-reminders" type="button">İzin Kontrolü</button>
+        <button class="btn btn-gold" data-action="start-teheccut-nightstand" type="button">🌙 Başucu Alarmını Aç</button>
+        <button class="btn btn-soft" style="background:${summary.teheccutDoneTonight ? 'rgba(16,185,129,0.24)' : 'rgba(255,255,255,0.14)'};color:#fff;border-color:${summary.teheccutDoneTonight ? 'rgba(52,211,153,0.55)' : 'rgba(255,255,255,0.22)'};" data-action="toggle-teheccut-day" data-date="${getTodayStr()}" type="button">
+          ${summary.teheccutDoneTonight ? '✓ Bu Gece Kılındı' : '✓ Kıldım (+2 Rekât)'}
+        </button>
       </div>
     </section>
 
@@ -2419,17 +3938,19 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
       </div>
 
       <div class="teheccut-week-strip">${weekDaysHtml}</div>
+      <p class="form-hint" style="text-align:center;margin:2px 0 10px;">
+        💡 Yukarıdaki <strong>gün kutucuklarına dokunarak</strong> doğrudan kılındı/kılınmadı işaretleyebilirsiniz.
+      </p>
 
-      <div style="font-size:0.76rem;font-weight:750;color:var(--text-muted);margin:10px 0 6px;">Seri Hedefi Seç (Tamamlayınca Seher Beratı Açılır)</div>
       <div class="progress-bar-track" style="margin-bottom:10px;">
         <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
       </div>
 
-      <div class="preset-row" style="margin-bottom:12px;">
+      <div class="preset-row" style="margin-bottom:10px;">
         ${seriesGoalChips}
       </div>
 
-      <div class="mini-grid" style="margin-bottom:12px;">
+      <div class="mini-grid" style="margin-bottom:10px;">
         <div class="mini-card">
           <div class="mini-card-label">Toplam Gece</div>
           <div class="mini-card-value" style="color:var(--primary);">${formatNumber(summary.teheccutTotalNights)}</div>
@@ -2440,10 +3961,6 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
         </div>
       </div>
 
-      <div class="btn-row" style="margin-bottom:8px;">
-        <button class="btn btn-primary" data-action="log-teheccut" data-rakats="2" type="button">✓ +2 Rekât (Kolay Adım)</button>
-        <button class="btn btn-soft" data-action="log-teheccut" data-rakats="4" type="button">✓ +4 Rekât</button>
-      </div>
       <button class="btn btn-subtle btn-block" data-action="open-hoca-for-prayer" data-key="teheccut" type="button">
         🕌 Hoca Eşliğinde 2 Rekât Teheccüt Kıl →
       </button>
@@ -2454,13 +3971,375 @@ export function renderTeheccutScreen(state, summary, teheccutState) {
           : ''
       }
 
-      ${
-        earnedBadgesHtml
-          ? `<div style="font-size:0.78rem;font-weight:750;color:var(--gold);margin:14px 0 6px;">🏅 Kazanılan Seri Nişanları</div><div class="list-stack">${earnedBadgesHtml}</div>`
-          : ''
-      }
+      <details class="teheccut-details">
+        <summary>➕ Fazla Rekât (+4), Kazanılan Beratlar &amp; Geçmiş</summary>
+        <div style="margin-top:10px;">
+          <div class="btn-row" style="margin-bottom:10px;">
+            <button class="btn btn-primary btn-sm" data-action="log-teheccut" data-rakats="2" type="button">+2 Rekât Ekle</button>
+            <button class="btn btn-soft btn-sm" data-action="log-teheccut" data-rakats="4" type="button">+4 Rekât Ekle</button>
+          </div>
+          ${
+            earnedBadgesHtml
+              ? `<div style="font-size:0.78rem;font-weight:750;color:var(--gold);margin:8px 0 6px;">🏅 Kazanılan Seri Nişanları</div><div class="list-stack">${earnedBadgesHtml}</div>`
+              : ''
+          }
+          ${recentList ? `<div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:10px 0 6px;">Son Teheccüt Kayıtları</div><div class="list-stack">${recentList}</div>` : '<p class="form-hint" style="text-align:center;margin:8px 0 0;">Henüz kayıt yok — gün kutucuğuna dokunarak kolayca ekleyebilirsiniz.</p>'}
+        </div>
+      </details>
+    </section>
 
-      ${recentList ? `<div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:14px 0 6px;">Son Teheccüt Kayıtları</div><div class="list-stack">${recentList}</div>` : '<p class="form-hint" style="text-align:center;margin:12px 0 0;">Henüz kayıt yok — bu gece 2 rekât ile ilk seher yıldızını ekleyin.</p>'}
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Uyanış Saati &amp; Alarm Sesi</h2>
+          <p class="card-subtitle">Hedef uyanış: <strong>${info.targetWakeStr}</strong> • Telefon takvimine veya Başucu Moduna uygulanır</p>
+        </div>
+      </div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Uyanış Zamanı</div>
+      <div class="chip-row" style="margin-bottom:12px;">${wakeChips}</div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Etkileyici Uyandırma Sesi</div>
+      <div class="chip-row" style="margin-bottom:10px;">${toneChips}</div>
+
+      ${activeTone === 'custom' || customAudioMeta ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:var(--bg-subtle);margin-bottom:10px;font-size:0.76rem;">
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            ${customAudioMeta ? `🎵 Özel ses: <strong>${escapeHTML(customAudioMeta.name)}</strong>` : '🎵 Henüz özel ses seçilmedi (MP3 / WAV / M4A)'}
+          </span>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-soft btn-sm" data-action="pick-teheccut-audio" type="button">📂 Ses Seç</button>
+            ${customAudioMeta ? `<button class="btn btn-subtle btn-sm" data-action="clear-teheccut-audio" title="Özel sesi kaldır" type="button">✕</button>` : ''}
+          </div>
+        </div>
+      ` : ''}
+
+      ${activeTone !== 'vibrate' && activeTone !== 'custom' ? (() => {
+        const spokenOn = activeTone === 'cennet_davet' || s.teheccutSpokenWake !== false;
+        const script = getTeheccutSpokenScript(t.spokenWakeOffset || 0);
+        const trVoices = teheccutAlarm.getSelectableTurkishVoices();
+        const bestVoice = teheccutAlarm.getBestTurkishVoiceInfo(s.teheccutVoiceURI || 'auto');
+        const recMeta = getCustomSpokenWakeMeta();
+        const isRecNow = Boolean(t.recordingVoice);
+        return `
+          <div class="setting-row" style="margin-bottom:8px;">
+            <div class="setting-info">
+              <strong>🗣️ Sesli Manevi Uyandırma Sözleri</strong>
+              <span>Melodinin ardından yumuşak fonla Türkçe samimi davet çalar</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-setting="teheccutSpokenWake" ${spokenOn ? 'checked' : ''} ${activeTone === 'cennet_davet' ? 'disabled' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+          ${spokenOn ? `
+            <div class="teheccut-notif-preview" style="margin:0 0 10px;padding:10px 12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                <span style="font-size:0.72rem;font-weight:800;color:var(--gold);">🕊️ ${escapeHTML(script.title)}</span>
+                <button class="btn btn-subtle btn-sm" style="min-height:26px;padding:3px 9px;font-size:0.7rem;" data-action="next-teheccut-spoken-script" type="button">↻ Diğer Söz</button>
+              </div>
+              <div style="font-size:0.77rem;color:var(--text-secondary);line-height:1.45;font-style:italic;margin-bottom:8px;">“${escapeHTML(script.lines.join(' '))}”</div>
+
+              <div style="padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div style="font-size:0.72rem;font-weight:700;color:var(--text);">
+                    ${recMeta ? `🎙️ Kayıtlı Gerçek Ses Aktif (${recMeta.durationSec || 5} sn)` : '🎙️ Gerçek İnsan Sesi (Mikrofondan Kaydet)'}
+                  </div>
+                  <div style="display:flex;gap:6px;flex-shrink:0;">
+                    ${isRecNow
+                      ? `<button class="btn btn-danger-soft btn-sm" style="min-height:30px;padding:4px 10px;" data-action="stop-teheccut-voice-rec" type="button">⏹ Kaydı Bitir (${t.recordingSec || 0}s)</button>`
+                      : `<button class="btn btn-soft btn-sm" style="min-height:30px;padding:4px 10px;" data-action="start-teheccut-voice-rec" type="button">${recMeta ? '🎙️ Yeniden Kaydet' : '🎙️ Kendi Sesinle Kaydet'}</button>`}
+                    ${recMeta && !isRecNow
+                      ? `<button class="btn btn-subtle btn-sm" style="min-height:30px;padding:4px 8px;" data-action="clear-teheccut-voice-rec" title="Kaydı sil ve yapay sese dön" type="button">✕ Sil</button>`
+                      : ''}
+                  </div>
+                </div>
+
+                ${!recMeta && trVoices.length > 0 ? `
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <label for="teheccut-voice-select" style="font-size:0.71rem;color:var(--text-muted);font-weight:700;flex-shrink:0;">Konuşma Sesi:</label>
+                    <select id="teheccut-voice-select" class="form-select" style="padding:5px 8px;font-size:0.73rem;min-height:32px;flex:1;">
+                      <option value="auto" ${(s.teheccutVoiceURI || 'auto') === 'auto' ? 'selected' : ''}>Oto (${escapeHTML(bestVoice.name || 'En Doğal Türkçe')}${bestVoice.isNatural ? ' • Doğal' : ''})</option>
+                      ${trVoices.map((v) => `<option value="${escapeHTML(v.voiceURI)}" ${s.teheccutVoiceURI === v.voiceURI ? 'selected' : ''}>${escapeHTML(v.name)}${v.isNatural ? ' ★ Doğal' : ''}</option>`).join('')}
+                    </select>
+                  </div>
+                ` : ''}
+
+                ${!recMeta && !bestVoice.isNatural ? `
+                  <div style="font-size:0.69rem;color:var(--text-muted);line-height:1.38;">
+                    💡 Bu tarayıcıda yalnızca standart cihaz sesi görünüyor; robotik olmaması için yukarıdan <strong>“🎙️ Kendi Sesinle Kaydet”</strong> ile samimi bir kayıt alabilir veya Edge (<em>Emel/Ahmet Natural</em>) / Chrome kullanabilirsiniz.
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          ` : ''}
+        `;
+      })() : ''}
+
+      <div class="btn-row">
+        <button class="btn btn-soft btn-sm" data-action="test-teheccut-tone" type="button">🔊 Sesi Dinle</button>
+        <button class="btn btn-subtle btn-sm" data-action="stop-teheccut-tone" type="button">⏹ Durdur</button>
+        <button class="btn btn-subtle btn-sm" data-action="download-teheccut-ics" type="button">⏰ Takvim Alarmı (.ics)</button>
+      </div>
+
+      <details class="teheccut-details">
+        <summary>🔔 Teşvik Bildirimleri &amp; Senaryo Testi</summary>
+        <div style="margin-top:10px;">
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Teheccüt Bildirimlerini Aktif Et</strong>
+              <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Sistem bildirim izni açık' : 'Bildirim izni vermek için açıp onaylayın'}</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-setting="teheccutEnabled" ${s.teheccutEnabled ? 'checked' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Akşam Erken Uyku &amp; Niyet Bildirimi</strong>
+              <span>Önerilen uyku saatinde (${info.suggestedSleepStr}) hatırlatma</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-setting="teheccutSleepReminder" ${s.teheccutSleepReminder !== false ? 'checked' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:10px 0 6px;">Bildirim Senaryosu Önizle</div>
+          <div class="chip-row">${notifPreviewTabs}</div>
+          <div class="teheccut-notif-preview">
+            <div style="font-size:0.84rem;font-weight:800;">${escapeHTML(preview.title)}</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;line-height:1.45;">${escapeHTML(preview.body)}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" data-action="send-teheccut-sample" data-kind="${escapeHTML(t.previewKind || 'wake_call')}" type="button">🔔 Örnek Bildirim Gönder</button>
+            <button class="btn btn-soft btn-sm" data-action="enable-reminders" type="button">İzin Kontrolü</button>
+          </div>
+        </div>
+      </details>
+    </section>
+  `;
+}
+
+export function renderKuslukScreen(state, summary, kuslukState) {
+  const s = state.settings;
+  const k = kuslukState || { quoteOffset: 0, spokenWakeOffset: 0, previewKind: 'kusluk_call' };
+  const wakeMode = s.kuslukWakeMode || 'optimal';
+  const info = getKuslukInfo(new Date(), s.city, s.district, s.customCoords, wakeMode);
+  const quote = getKuslukInspiration(k.quoteOffset || 0);
+  const preview = buildKuslukNotification(k.previewKind || 'kusluk_call', s, summary, k.quoteOffset || 0);
+
+  const heroBadge = summary.kuslukDoneToday
+    ? `✓ Bugün Kuşluk Kılındı (${summary.kuslukStreak} gün seri)`
+    : (info.isInKusluk ? '☀️ ŞU AN KUŞLUK (DUHÂ) VAKTİ' : '🌤️ Kuşluk Vakti Sayacı');
+
+  const cdMain = info.isInKusluk ? info.countdownToEndStr : info.countdownToWakeStr;
+  const cdSub = info.isInKusluk
+    ? `Öğle kerahetine (${info.kuslukEndStr}) kalan süre • Güneş ${info.sunriseStr}`
+    : `${info.targetWakeStr} hedef Kuşluk saatine kalan (${info.locationLabel})`;
+
+  const wakeChips = KUSLUK_WAKE_MODES.map((m) => `
+    <button class="chip ${wakeMode === m.id ? 'active' : ''}" data-action="set-kusluk-wake-mode" data-mode="${m.id}" type="button">${escapeHTML(m.label)}</button>
+  `).join('');
+
+  const activeTone = normalizeTeheccutTone(s.kuslukTone || 'cennet_davet');
+  const toneChips = KUSLUK_TONES.map((tn) => `
+    <button class="chip ${activeTone === tn.id ? 'active' : ''}" data-action="set-kusluk-tone" data-tone="${tn.id}" type="button">${escapeHTML(tn.label)}</button>
+  `).join('');
+
+  const seriesTarget = summary.kuslukSeriesTarget || 7;
+  const seriesProg = summary.kuslukSeriesProgress || 0;
+  const seriesPct = summary.kuslukSeriesPct || 0;
+
+  const seriesGoalChips = KUSLUK_SERIES_TARGETS.map((st) => `
+    <button class="preset-btn ${seriesTarget === st.days ? 'active' : ''}" data-action="set-kusluk-series" data-days="${st.days}" type="button">${st.label}</button>
+  `).join('');
+
+  const weekDaysHtml = (summary.kuslukWeekDays || [])
+    .map((d) => {
+      const cls = ['teheccut-day-pill', d.done ? 'done' : '', d.isToday ? 'today' : ''].filter(Boolean).join(' ');
+      return `
+        <button class="${cls}" data-action="toggle-kusluk-day" data-date="${d.iso}" title="${d.iso} — İşaretlemek için dokun" type="button">
+          <span class="teheccut-day-lbl">${d.shortLabel}</span>
+          <span class="teheccut-day-icon">${d.done ? '☀️' : (d.isToday ? '•' : '·')}</span>
+          <span style="font-size:0.56rem;opacity:0.7;">${d.done ? `${d.rakats}r` : d.dayNum}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const notifPreviewTabs = [
+    { id: 'israk_enter', label: '🌤️ İşrak Girişi' },
+    { id: 'kusluk_call', label: '☀️ Kuşluk Daveti' },
+    { id: 'kusluk_last', label: '⏳ Son Fırsat' },
+    { id: 'inspire', label: '🤍 Teşvik' }
+  ].map((item) => `
+    <button class="chip ${(k.previewKind || 'kusluk_call') === item.id ? 'active' : ''}" data-action="select-kusluk-preview" data-kind="${item.id}" type="button">${item.label}</button>
+  `).join('');
+
+  const recentList = (state.kusluk?.records || []).slice(0, 6).map((r) => `
+    <div class="list-item">
+      <div class="list-item-main">
+        <div class="list-item-title">
+          <span>☀️ ${r.rakats} Rekât Kuşluk (Duhâ)</span>
+          <span class="badge badge-gold">${formatDateTR(r.date)}</span>
+        </div>
+        ${r.note ? `<div class="list-item-sub">${escapeHTML(r.note)}</div>` : ''}
+      </div>
+      <button class="icon-btn-sm" data-action="delete-kusluk" data-id="${escapeHTML(r.id)}" title="Kaydı sil" type="button">🗑</button>
+    </div>
+  `).join('');
+
+  return `
+    <section class="teheccut-hero kusluk-hero">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span class="hero-badge" style="margin:0;">${heroBadge}</span>
+        <span class="badge badge-gold">${escapeHTML(summary.kuslukTier || 'Niyet Aşamasında')}</span>
+      </div>
+
+      <div id="kusluk-live-cd" class="teheccut-hero-cd">${cdMain}</div>
+      <div id="kusluk-live-sub" style="font-size:0.8rem;color:rgba(255,255,255,0.85);font-weight:600;">${escapeHTML(cdSub)}</div>
+
+      <div class="teheccut-timeline">
+        <div class="teheccut-node">
+          <div class="teheccut-node-lbl">Güneş</div>
+          <div class="teheccut-node-time">${info.sunriseStr}</div>
+        </div>
+        <div class="teheccut-node ${info.isInKusluk ? 'active' : ''}">
+          <div class="teheccut-node-lbl">İşrak (+45dk)</div>
+          <div class="teheccut-node-time">${info.israkStartStr}</div>
+        </div>
+        <div class="teheccut-node active">
+          <div class="teheccut-node-lbl">Kuşluk Ortası</div>
+          <div class="teheccut-node-time">${info.bestKuslukStr}</div>
+        </div>
+        <div class="teheccut-node">
+          <div class="teheccut-node-lbl">Kerahet / Öğle</div>
+          <div class="teheccut-node-time">${info.kuslukEndStr}</div>
+        </div>
+      </div>
+
+      <div style="font-size:0.76rem;color:#FDE68A;margin-bottom:10px;font-weight:600;">
+        ☀️ Açık pencere: <strong>${info.israkStartStr} – ${info.kuslukEndStr}</strong> &nbsp;•&nbsp; Süre: ~${formatDurationTR(info.kuslukDurationMin)}
+      </div>
+
+      <div class="teheccut-quote-box">
+        <div>“${escapeHTML(quote.text)}”</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
+          <span style="color:#F5CE73;font-weight:700;font-size:0.72rem;">— ${escapeHTML(quote.source)}</span>
+          <button class="btn btn-subtle btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border:none;padding:4px 9px;" data-action="next-kusluk-quote" type="button">↻ Başka Söz</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px;">
+        <button class="btn btn-gold btn-sm" data-action="log-kusluk" data-rakats="2" type="button">+2 Rekât</button>
+        <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="log-kusluk" data-rakats="4" type="button">+4 Rekât</button>
+        <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="log-kusluk" data-rakats="6" type="button">+6 Rekât</button>
+        <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="log-kusluk" data-rakats="8" type="button">+8 Rekât</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Haftalık Kuşluk Serisi &amp; Takip</h2>
+          <p class="card-subtitle">Bu hafta <strong>${summary.kuslukThisWeek}/7 gün</strong> (${summary.kuslukThisWeekRakats || 0} rekât) • Toplam: ${formatNumber(summary.kuslukTotalRakats)} rekât</p>
+        </div>
+        <span class="badge badge-gold">🔥 ${seriesProg}/${seriesTarget}</span>
+      </div>
+
+      <div class="teheccut-week-strip" style="background:#13383a;padding:8px;border-radius:14px;">
+        ${weekDaysHtml}
+      </div>
+
+      <div style="font-size:0.74rem;color:var(--text-muted);margin:6px 0 8px;">Seri Hedefi Seç:</div>
+      <div class="preset-row" style="margin-bottom:10px;">${seriesGoalChips}</div>
+
+      <div class="progress-bar-track" style="margin-bottom:6px;">
+        <div class="progress-bar-fill gold" style="width:${seriesPct}%"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:0.74rem;color:var(--text-muted);">
+        <span>Güncel seri: <strong>${summary.kuslukStreak} gün</strong></span>
+        <span>En iyi seri: <strong>${summary.kuslukBestStreak} gün</strong></span>
+      </div>
+
+      ${recentList ? `<div class="list-stack" style="margin-top:12px;">${recentList}</div>` : ''}
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Kuşluk Hatırlatıcı &amp; Sesli Davet</h2>
+          <p class="card-subtitle">Hedef saat: <strong>${info.targetWakeStr}</strong> • Telefon takvimine veya sesli hatırlatmaya eklenir</p>
+        </div>
+      </div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Kuşluk Hatırlatma Zamanı</div>
+      <div class="chip-row" style="margin-bottom:12px;">${wakeChips}</div>
+
+      <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin-bottom:6px;">Davet Sesi</div>
+      <div class="chip-row" style="margin-bottom:10px;">${toneChips}</div>
+
+      ${activeTone !== 'vibrate' ? (() => {
+        const spokenOn = activeTone === 'cennet_davet' || s.kuslukSpokenWake !== false;
+        const script = getKuslukSpokenScript(k.spokenWakeOffset || 0);
+        return `
+          <div class="setting-row" style="margin-bottom:8px;">
+            <div class="setting-info">
+              <strong>🗣️ Sesli Kuşluk Daveti Sözleri</strong>
+              <span>Melodinin ardından “Kuşluk vakti geldi, 360 eklemin şükrü…” sözleriyle hatırlatır</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-setting="kuslukSpokenWake" ${spokenOn ? 'checked' : ''} ${activeTone === 'cennet_davet' ? 'disabled' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+          ${spokenOn ? `
+            <div class="teheccut-notif-preview" style="margin:0 0 10px;padding:10px 12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                <span style="font-size:0.72rem;font-weight:800;color:var(--gold);">☀️ ${escapeHTML(script.title)}</span>
+                <button class="btn btn-subtle btn-sm" style="min-height:26px;padding:3px 9px;font-size:0.7rem;" data-action="next-kusluk-spoken-script" type="button">↻ Diğer Söz</button>
+              </div>
+              <div style="font-size:0.77rem;color:var(--text-secondary);line-height:1.45;font-style:italic;">“${escapeHTML(script.lines.join(' '))}”</div>
+            </div>
+          ` : ''}
+        `;
+      })() : ''}
+
+      <div class="btn-row">
+        <button class="btn btn-soft btn-sm" data-action="test-kusluk-tone" type="button">🔊 Sesi Dinle</button>
+        <button class="btn btn-subtle btn-sm" data-action="stop-kusluk-tone" type="button">⏹ Durdur</button>
+        <button class="btn btn-subtle btn-sm" data-action="download-kusluk-ics" type="button">⏰ Takvim Alarmı (.ics)</button>
+      </div>
+
+      <details class="teheccut-details">
+        <summary>🔔 Kuşluk Bildirimleri &amp; Senaryo Testi</summary>
+        <div style="margin-top:10px;">
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Kuşluk Bildirimlerini Aktif Et</strong>
+              <span>${'Notification' in window && Notification.permission === 'granted' ? '🔔 Sistem bildirim izni açık' : 'Bildirim izni vermek için açıp onaylayın'}</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-setting="kuslukEnabled" ${s.kuslukEnabled !== false ? 'checked' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div style="font-size:0.78rem;font-weight:750;color:var(--text-muted);margin:10px 0 6px;">Bildirim Senaryosu Önizle</div>
+          <div class="chip-row">${notifPreviewTabs}</div>
+          <div class="teheccut-notif-preview">
+            <div style="font-size:0.84rem;font-weight:800;">${escapeHTML(preview.title)}</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;line-height:1.45;">${escapeHTML(preview.body)}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" data-action="send-kusluk-sample" data-kind="${escapeHTML(k.previewKind || 'kusluk_call')}" type="button">🔔 Örnek Bildirim Gönder</button>
+            <button class="btn btn-soft btn-sm" data-action="enable-reminders" type="button">İzin Kontrolü</button>
+          </div>
+        </div>
+      </details>
     </section>
   `;
 }
@@ -2549,35 +4428,163 @@ export function renderTeheccutSeriesCelebrationModal({ milestone, blessing, summ
   `;
 }
 
+function renderParadiseGateSVG(ringing = false) {
+  return `
+    <svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cennet bahçesi ve seher nuru tasviri">
+      <defs>
+        <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#050d1d" />
+          <stop offset="55%" stop-color="#0d2542" />
+          <stop offset="100%" stop-color="#17444a" />
+        </linearGradient>
+        <radialGradient id="portalGlow" cx="50%" cy="54%" r="48%">
+          <stop offset="0%" stop-color="#fff8d6" stop-opacity="${ringing ? '1' : '0.94'}" />
+          <stop offset="32%" stop-color="#fde68a" stop-opacity="0.72" />
+          <stop offset="68%" stop-color="#34d399" stop-opacity="0.28" />
+          <stop offset="100%" stop-color="#0d2542" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="riverGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#fde68a" stop-opacity="0.88" />
+          <stop offset="45%" stop-color="#34d399" stop-opacity="0.62" />
+          <stop offset="100%" stop-color="#06222c" stop-opacity="0.95" />
+        </linearGradient>
+        <linearGradient id="archGold" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fef3c7" />
+          <stop offset="50%" stop-color="#eab308" />
+          <stop offset="100%" stop-color="#a16207" />
+        </linearGradient>
+        <clipPath id="archClip">
+          <path d="M 225 275 L 225 148 Q 225 68 320 44 Q 415 68 415 148 L 415 275 Z" />
+        </clipPath>
+      </defs>
+
+      <!-- Seher Gökyüzü -->
+      <rect width="640" height="360" fill="url(#skyGrad)" />
+
+      <!-- Yıldızlar -->
+      <g fill="#fef3c7" opacity="0.75">
+        <circle cx="62" cy="48" r="1.4" />
+        <circle cx="118" cy="86" r="1.1" />
+        <circle cx="165" cy="34" r="1.7" />
+        <circle cx="235" cy="24" r="1.2" />
+        <circle cx="420" cy="30" r="1.5" />
+        <circle cx="495" cy="64" r="1.8" />
+        <circle cx="565" cy="42" r="1.3" />
+        <circle cx="592" cy="112" r="1.1" />
+        <circle cx="88" cy="138" r="1.2" />
+      </g>
+
+      <!-- Hilal -->
+      <path d="M 520 58 A 18 18 0 1 0 538 78 A 14 14 0 1 1 520 58 Z" fill="#fde68a" opacity="0.88" />
+
+      <!-- Kemer Arkasındaki Cennet Işığı -->
+      <circle cx="320" cy="170" r="175" fill="url(#portalGlow)" class="cennet-glow-pulse" />
+
+      <!-- Kemer İçi Cennet Bahçesi Manzarası -->
+      <g clip-path="url(#archClip)">
+        <rect x="215" y="38" width="210" height="245" fill="#134e4a" />
+        <ellipse cx="320" cy="128" rx="115" ry="92" fill="url(#portalGlow)" />
+        <!-- Uzak ışık hüzmeleri -->
+        <polygon points="320,96 230,275 410,275" fill="#fef3c7" opacity="0.22" />
+        <polygon points="320,110 268,275 372,275" fill="#fde68a" opacity="0.28" />
+        <!-- Zümrüt Cennet Tepeleri & Ağaçları -->
+        <path d="M 215 220 Q 268 185 320 208 Q 374 182 425 220 L 425 280 L 215 280 Z" fill="#065f46" />
+        <path d="M 215 238 Q 285 208 320 232 Q 368 205 425 240 L 425 280 L 215 280 Z" fill="#047857" />
+        <!-- Kemer İçi Servi & Hurma Siluetleri -->
+        <path d="M 248 232 Q 256 178 264 232 Z" fill="#064e3b" />
+        <path d="M 268 236 Q 277 166 286 236 Z" fill="#065f46" />
+        <path d="M 358 235 Q 367 168 376 235 Z" fill="#065f46" />
+        <path d="M 380 232 Q 388 182 396 232 Z" fill="#064e3b" />
+        <!-- Işıltılı Cennet Irmağı (Kevser) -->
+        <path d="M 314 218 Q 320 245 292 276 L 352 276 Q 324 245 326 218 Z" fill="url(#riverGrad)" />
+      </g>
+
+      <!-- Dış Bahçe Katmanları -->
+      <path d="M 0 265 Q 110 225 225 268 L 225 360 L 0 360 Z" fill="#06282a" />
+      <path d="M 415 268 Q 525 225 640 265 L 640 360 L 415 360 Z" fill="#06282a" />
+      <path d="M 0 288 Q 160 258 320 278 Q 480 258 640 288 L 640 360 L 0 360 Z" fill="#051c24" />
+
+      <!-- Ön Mermer Yol ve Nur Yansıması -->
+      <path d="M 245 275 L 395 275 L 470 360 L 170 360 Z" fill="url(#riverGrad)" opacity="0.52" />
+      <path d="M 294 275 L 346 275 L 382 360 L 258 360 Z" fill="#fef3c7" opacity="0.28" />
+
+      <!-- Altın Kemerli Cennet Kapısı Çerçevesi -->
+      <path d="M 218 276 L 218 148 Q 218 60 320 34 Q 422 60 422 148 L 422 276" fill="none" stroke="url(#archGold)" stroke-width="8" stroke-linecap="round" />
+      <path d="M 228 276 L 228 150 Q 228 73 320 48 Q 412 73 412 150 L 412 276" fill="none" stroke="#fef3c7" stroke-opacity="0.5" stroke-width="2" />
+
+      <!-- Çiçek & Nur Parıltıları -->
+      <g fill="#fde68a">
+        <circle cx="192" cy="256" r="2.2" opacity="0.7" />
+        <circle cx="448" cy="252" r="2.2" opacity="0.7" />
+        <circle cx="282" cy="142" r="1.8" opacity="0.85" />
+        <circle cx="356" cy="156" r="1.6" opacity="0.8" />
+        <circle cx="320" cy="84" r="2.4" opacity="0.95" />
+      </g>
+    </svg>
+  `;
+}
+
 export function renderTeheccutNightstand(state, teheccutState) {
   const s = state.settings;
   const info = getTahajjudInfo(new Date(), s.city, s.district, s.customCoords, s.teheccutWakeMode || 'last_third');
   const now = new Date();
   const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const ringing = Boolean(teheccutState?.alarmRinging);
+  const activeTone = normalizeTeheccutTone(s.teheccutTone);
+  const customAudioMeta = getCustomTeheccutAudioMeta();
+  const heartMsg = ringing ? TEHECCUT_WAKE_HEART_MESSAGE : getTeheccutHeartMessage(teheccutState?.heartMsgOffset || 0);
+
+  const toneOptions = TEHECCUT_TONES.map((tn) => {
+    const label = tn.id === 'custom' && customAudioMeta
+      ? `🎵 ${customAudioMeta.name}`
+      : tn.label;
+    return `<option value="${tn.id}" ${activeTone === tn.id ? 'selected' : ''}>${escapeHTML(label)}</option>`;
+  }).join('');
 
   return `
     <div class="teheccut-nightstand ${ringing ? 'ringing' : ''}">
-      <div style="font-size:0.82rem;color:#F5CE73;font-weight:750;letter-spacing:0.06em;text-transform:uppercase;">
-        ${ringing ? '✨ TEHECCÜT VAKTİ GELDİ' : '🌙 BAŞUCU UYANDIRMA MODU AKTİF'}
-      </div>
-
-      <div>
-        <div class="nightstand-clock">${clockStr}</div>
-        <div class="nightstand-cd">${info.isWakeWindow ? `İmsak'a ${info.countdownToImsakStr}` : info.countdownToWakeStr}</div>
-        <div style="font-size:0.86rem;color:rgba(255,255,255,0.75);max-width:300px;margin:8px auto 0;line-height:1.45;">
-          ${ringing
-            ? 'Rabbimiz seherde dua edenleri çağırıyor. Ilık bir abdestle 2 rekât namaz ve gönülden bir dua seni bekliyor 🤍'
-            : `Hedef uyanış: ${info.targetWakeStr} (${info.locationLabel}) • İmsak: ${info.nightEndStr}`}
+      <div class="nightstand-top-meta">
+        <div style="font-size:0.78rem;color:#F5CE73;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;">
+          ${ringing ? '✨ TEHECCÜT VAKTİ GELDİ — UYAN' : '🌙 BAŞUCU UYANDIRMA MODU AKTİF'}
+        </div>
+        <div id="nightstand-clock" class="nightstand-clock">${clockStr}</div>
+        <div id="nightstand-cd" class="nightstand-cd">${info.isWakeWindow ? `İmsak'a ${info.countdownToImsakStr}` : info.countdownToWakeStr}</div>
+        <div id="nightstand-sub" class="nightstand-sub">
+          Hedef uyanış: ${info.targetWakeStr} (${escapeHTML(info.locationLabel)}) • İmsak: ${info.nightEndStr}
         </div>
       </div>
 
-      <div style="width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px;">
+      <div class="cennet-visual-card">
+        <div class="cennet-svg-wrap">
+          ${renderParadiseGateSVG(ringing)}
+        </div>
+        <div class="cennet-message-box">
+          <div class="cennet-msg-title">${escapeHTML(heartMsg.title)}</div>
+          <div class="cennet-msg-body">${escapeHTML(heartMsg.body)}</div>
+          <div class="cennet-msg-footer">
+            <span>${escapeHTML(heartMsg.tag)}</span>
+            ${ringing ? '' : `<button class="btn btn-subtle btn-sm" style="background:rgba(255,255,255,0.1);color:#fde68a;border:none;padding:3px 9px;flex-shrink:0;" data-action="next-nightstand-message" type="button">↻ Söz</button>`}
+          </div>
+        </div>
+      </div>
+
+      <div class="nightstand-tone-bar">
+        <span style="font-size:0.76rem;color:#fde68a;font-weight:700;flex-shrink:0;">🔊 Ses:</span>
+        <select id="nightstand-tone-select" class="nightstand-tone-select" aria-label="Teheccüt alarm sesi">
+          ${toneOptions}
+        </select>
+        <button class="btn btn-soft btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22);padding:6px 9px;flex-shrink:0;" data-action="pick-teheccut-audio" title="Telefondan kendi alarm sesini seç" type="button">📂 MP3</button>
+      </div>
+
+      <div style="width:100%;max-width:380px;display:flex;flex-direction:column;gap:8px;">
         ${ringing
           ? `<button class="btn btn-gold btn-block" data-action="stop-teheccut-ring" type="button">🔕 Alarmı Sustur &amp; Kalktım</button>`
-          : `<button class="btn btn-soft btn-block" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="test-teheccut-tone" type="button">🔊 Sesi Kontrol Et</button>`}
+          : `<div class="btn-row">
+              <button class="btn btn-soft" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22);" data-action="test-teheccut-tone" type="button">🔊 Sesi Dinle</button>
+              <button class="btn btn-subtle" style="background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.82);border-color:rgba(255,255,255,0.16);" data-action="stop-teheccut-tone" type="button">⏹ Durdur</button>
+            </div>`}
         <button class="btn btn-primary btn-block" data-action="complete-teheccut-nightstand" type="button">✓ 2 Rekât Kıldım &amp; Kapat</button>
-        <button class="btn btn-subtle btn-block" style="background:transparent;color:rgba(255,255,255,0.68);border:1px solid rgba(255,255,255,0.18);" data-action="exit-teheccut-nightstand" type="button">Moddan Çık</button>
+        <button class="btn btn-subtle btn-block" style="background:transparent;color:rgba(255,255,255,0.72);border:1px solid rgba(255,255,255,0.2);" data-action="exit-teheccut-nightstand" type="button">Moddan Çık</button>
       </div>
     </div>
   `;
@@ -2656,10 +4663,29 @@ export function renderProfileModal(authState) {
         <div style="font-weight:800;font-size:1.02rem;">${escapeHTML(user.name)}</div>
         <div style="font-size:0.78rem;opacity:0.82;">${escapeHTML(user.email)}</div>
         <div style="margin-top:6px;">
-          <span class="badge ${user.isCloud ? 'badge-green' : 'badge-gold'}">
-            ${user.isCloud ? '☁️ Bulut Senkronize' : '💾 Cihazda Kayıtlı (Yerel)'}
+          <span class="badge ${
+            !user.isCloud
+              ? 'badge-gold'
+              : authState.syncStatus === 'error'
+              ? 'badge-gold'
+              : 'badge-green'
+          }">
+            ${
+              !user.isCloud
+                ? '💾 Yalnızca Bu Cihazda Kayıtlı'
+                : authState.syncStatus === 'error'
+                ? `⚠️ Bulut Hatası (${escapeHTML(authState.cloudErrorCode || 'senkronizasyon')})`
+                : authState.syncStatus === 'syncing'
+                ? '⏳ Buluta Kaydediliyor...'
+                : '☁️ Bulut Senkronize'
+            }
           </span>
         </div>
+        ${
+          user.isCloud && authState.syncStatus === 'error'
+            ? `<div style="font-size:0.72rem;color:#fca5a5;margin-top:4px;">Buluta yazılamadı; verileriniz bu cihazda tutuluyor. Firebase Firestore kurallarını kontrol edin.</div>`
+            : ''
+        }
       </div>
     </div>
 
@@ -3040,6 +5066,34 @@ export function renderFastDebtModal() {
       <input id="fast-debt-note" class="form-input" type="text" maxlength="80" placeholder="Örn: 2025 Ramazan yolculuk kazası" />
     </div>
     <button id="btn-save-fast-debt" class="btn btn-primary btn-block" type="button">Oruç Borcu Ekle</button>
+  `;
+}
+
+export function renderOnboardingModal() {
+  return `
+    <div style="text-align:center;margin-bottom:10px;">
+      <div style="font-size:2rem;margin-bottom:4px;">🌙</div>
+      <div style="font-size:1.05rem;font-weight:800;">İbadet Takip'e Hoş Geldiniz</div>
+      <p class="form-hint" style="margin:4px 0 0;">Günlük ibadetlerinizi huzurla takip etmeniz için 3 hızlı adım:</p>
+    </div>
+
+    <div class="install-step">
+      <span class="install-step-num">1</span>
+      <div><strong>Vakitler &amp; Kıble:</strong> İl/ilçenizi seçin; günlük 5 vakti tek dokunuşla işaretleyin ve <em>Namaz → Vakitler</em> içinden Kıble pusulasını kullanın.</div>
+    </div>
+    <div class="install-step">
+      <span class="install-step-num">2</span>
+      <div><strong>Teheccüt &amp; Hoca:</strong> Haftalık Teheccüt kutucuklarına dokunarak kolayca işaretleyin; Başucu Modu ile seher alarmı kurun veya Hoca eşliğinde namaz kılın.</div>
+    </div>
+    <div class="install-step">
+      <span class="install-step-num">3</span>
+      <div><strong>Hatim, Esma &amp; Bulut:</strong> 99 Esmaül Hüsna'yı zikre aktarın, haftalık karnenizi paylaşın ve verilerinizi kaybetmemek için sağ üstten hesabınızı bağlayın.</div>
+    </div>
+
+    <div class="btn-row" style="margin-top:12px;">
+      <button id="btn-onboarding-city" class="btn btn-soft" type="button">📍 Konum Seç</button>
+      <button id="btn-onboarding-start" class="btn btn-primary" type="button">Başlayalım ✓</button>
+    </div>
   `;
 }
 

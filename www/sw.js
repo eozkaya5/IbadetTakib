@@ -1,7 +1,8 @@
-const CACHE_NAME = 'ibadet-takip-v2.5.1';
+const CACHE_NAME = 'ibadet-takip-v2.9.5';
 const ASSETS = [
   './',
   './index.html',
+  './privacy.html',
   './manifest.webmanifest',
   './css/styles.css',
   './js/utils.js',
@@ -11,8 +12,11 @@ const ASSETS = [
   './js/prayerGuide.js',
   './js/reminders.js',
   './js/teheccut.js',
+  './js/kusluk.js',
   './js/widgetStudio.js',
   './js/islamic.js',
+  './js/huzur.js',
+  './js/ilahi.js',
   './js/store.js',
   './js/ui.js',
   './js/app.js',
@@ -99,6 +103,19 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       });
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./');
+      return undefined;
     })
   );
 });
